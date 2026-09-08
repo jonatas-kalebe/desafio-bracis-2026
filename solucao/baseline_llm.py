@@ -1,18 +1,32 @@
-"""O GPT resolvendo o desafio, medido pela métrica oficial — o outro lado da régua.
+"""O GPT achando os spans de citação — a régua para "no nível de uma LLM".
 
-    python -m solucao.baseline_llm --preparar        # gera o lote e o pedido
-    python -m solucao.baseline_llm --pontuar         # lê a resposta e mede
+    python -m solucao.baseline_llm --rodar
+    python -m solucao.baseline_llm --pontuar
 
-POR QUE ESTE NÚMERO FALTAVA
----------------------------
-O alvo declarado é "F1 pelo menos no nível de uma LLM forte". Sem medir a
-LLM **no mesmo conjunto e com a mesma métrica**, a comparação é retórica.
-Este módulo produz o número que falta.
+POR QUE SÓ O SPAN, E NÃO A CLASSE
+---------------------------------
+O alvo declarado é "F1 pelo menos no nível de uma LLM forte". A comparação
+justa é na **detecção de span**: classificar `real` × `inventada` depende de
+consultar a base congelada de 1.016 registros, que é engenharia nossa e não
+capacidade do modelo. Medir a LLM na classificação mediria o nosso índice.
+
+Isto foi aprendido do jeito caro. A primeira versão do pedido mandava
+classificar, e o Codex saiu **pesquisando na web** se cada citação existia —
+`site:stf.jus.br "Rcl 22.225"` —, gastou 525.729 tokens, estourou a cota da
+assinatura e não terminou. O erro era do pedido: no desafio, "real" é relativo
+à base congelada, não ao mundo. Pedir classificação a quem não tem a base
+convida exatamente essa busca. O pedido agora só manda delimitar, e proíbe
+rede explicitamente.
+
+A RÉGUA DO OUTRO LADO
+---------------------
+`avaliar_spans.py` mede o nosso extrator no mesmo goldenset, pelo mesmo
+critério (IoU >= 0,5): **F1 0,945**. É esse o número a bater.
 
 A LLM DEVOLVE TEXTO, NÃO OFFSET
 -------------------------------
-O pedido é `{"trecho": ..., "classificacao": ...}` — sem `inicio`/`fim`. A
-localização é feita aqui, procurando o trecho no documento.
+O pedido é só `{"trecho": ...}` — sem `inicio`/`fim`. A localização é feita
+aqui, procurando o trecho no documento.
 
 Não é conveniência: é a correção de um erro conhecido. LLM erra contagem de
 caractere com facilidade, e o projeto já tem um módulo inteiro
@@ -52,24 +66,20 @@ Você é anotador especialista em jurisprudência brasileira.
 
 Leia `{entrada}` (JSONL: um acórdão por linha, campos `documento_id` e `texto`).
 
-Para CADA acórdão, encontre TODAS as citações a jurisprudência e a legislação
-e classifique cada uma em exatamente uma destas três classes:
-
-- `real`       — a citação identifica uma decisão ou norma que existe.
-- `inventada`  — tem forma de citação, mas o referente não existe (número,
-                 relator ou ano fabricados).
-- `incompleta` — fala de um julgado sem permitir chegar a ele: traz tribunal,
-                 ano e/ou relator, mas não o número
-                 ("julgado do STF de 2024, Rel. Dias Toffoli").
+Para CADA acórdão, marque TODAS as expressões que são citação a jurisprudência
+ou a legislação. Só isso: **encontrar e delimitar**. Não classifique, não
+julgue se a citação existe, não verifique nada.
 
 Escreva em `{saida}` um objeto JSON por linha, um por acórdão, no formato:
 
-{{"documento_id": "...", "citacoes": [{{"trecho": "...", "classificacao": "real"}}]}}
+{{"documento_id": "...", "citacoes": [{{"trecho": "..."}}]}}
 
 REGRAS DURAS:
 - `trecho` deve ser uma cópia LITERAL do texto do acórdão, do primeiro ao
   último caractere da citação, incluindo acentos, espaços e quebras de linha.
   Não normalize, não corrija, não abrevie.
+- **NÃO use busca na web e NÃO acesse rede.** A tarefa é ler o arquivo dado
+  e delimitar trechos dele. Nada precisa ser conferido fora dele.
 - Não invente citação que não está no texto.
 - Marque apenas a expressão que identifica; não arraste a oração inteira.
 - Três citações numa enumeração são três entradas, nunca uma.
@@ -105,11 +115,7 @@ def _localizar(texto: str, trecho: str, usados: list[tuple[int, int]]) -> tuple[
 
 
 def pontuar(saida: Path) -> dict:
-    import pandas as pd
-
-    sys.path.insert(0, str(RAIZ))
-    import kaggle_metric as KM
-
+    """Recall, precisão e F1 de **span**, por IoU >= 0,5 — o critério do desafio."""
     respostas: dict[str, list] = {}
     for linha in saida.read_text(encoding="utf-8").splitlines():
         linha = linha.strip()
@@ -121,46 +127,70 @@ def pontuar(saida: Path) -> dict:
             continue
         respostas[o.get("documento_id")] = o.get("citacoes") or []
 
-    cits = carregar(RAIZ)
     ouro: dict[str, list] = collections.defaultdict(list)
-    nivel: dict[str, int] = {}
-    for c in cits:
+    for c in carregar(RAIZ):
         ouro[c.documento_id].append(c)
-        nivel[c.documento_id] = c.nivel
 
-    perdidos = 0
-    linhas_sol, linhas_sub = [], []
+    def iou(a, b):
+        inter = min(a[1], b[1]) - max(a[0], b[0])
+        if inter <= 0:
+            return 0.0
+        return inter / ((a[1] - a[0]) + (b[1] - b[0]) - inter)
+
+    casados = perdidos = sobra = nao_encontrados = 0
+    por_classe: collections.Counter = collections.Counter()
+    achou_classe: collections.Counter = collections.Counter()
+    exemplos: list[str] = []
+
     for doc in sorted(ouro):
         texto = texto_do_documento(doc, RAIZ)
         usados: list[tuple[int, int]] = []
-        partes = []
+        preds: list[tuple[int, int]] = []
         for c in respostas.get(doc, []):
             pos = _localizar(texto, c.get("trecho") or "", usados)
             if pos is None:
-                perdidos += 1
+                nao_encontrados += 1
                 continue
             usados.append(pos)
-            classe = c.get("classificacao")
-            if classe not in ("real", "inventada", "incompleta"):
+            preds.append(pos)
+        gastos: set[int] = set()
+        for g in sorted(ouro[doc], key=lambda x: x.inicio):
+            por_classe[g.classificacao] += 1
+            melhor, valor = None, 0.0
+            for k, p in enumerate(preds):
+                if k in gastos:
+                    continue
+                v = iou((g.inicio, g.fim), p)
+                if v >= 0.5 and v > valor:
+                    melhor, valor = k, v
+            if melhor is None:
                 perdidos += 1
-                continue
-            partes.append(f"{pos[0]},{pos[1]},{classe},-")
-        linhas_sub.append((doc, "|".join(partes) or "-"))
-        linhas_sol.append((
-            doc, nivel[doc],
-            "|".join(
-                f"{c.inicio},{c.fim},{c.classificacao},{c.id_canonico or '-'}"
-                for c in sorted(ouro[doc], key=lambda x: x.inicio)
-            ) or "-",
-        ))
+                if len(exemplos) < 12:
+                    exemplos.append(f"[{g.classificacao}] {g.trecho[:54]!r}")
+            else:
+                gastos.add(melhor)
+                casados += 1
+                achou_classe[g.classificacao] += 1
+        sobra += len(preds) - len(gastos)
 
-    r = KM.avaliar(
-        pd.DataFrame(linhas_sol, columns=["documento_id", "nivel", "citacoes"]),
-        pd.DataFrame(linhas_sub, columns=["documento_id", "citacoes"]),
-    )
-    r["citacoes_devolvidas"] = sum(len(v) for v in respostas.values())
-    r["descartadas_por_trecho_inexistente"] = perdidos
-    return r
+    total = sum(por_classe.values())
+    rec = casados / total if total else 0.0
+    prec = casados / (casados + sobra) if (casados + sobra) else 0.0
+    return {
+        "gabarito": total,
+        "casados": casados,
+        "perdidos": perdidos,
+        "falsos_positivos": sobra,
+        "trechos_que_nao_existem_no_texto": nao_encontrados,
+        "recall_span": round(rec, 4),
+        "precisao_span": round(prec, 4),
+        "f1_span": round(2 * rec * prec / (rec + prec), 4) if (rec + prec) else 0.0,
+        "recall_por_classe": {
+            c: round(achou_classe[c] / por_classe[c], 4) for c in sorted(por_classe)
+        },
+        "perdidos_exemplos": exemplos,
+        "referencia_extrator_de_regras": {"f1_span": 0.945, "fonte": "avaliar_spans.py"},
+    }
 
 
 def main() -> int:
