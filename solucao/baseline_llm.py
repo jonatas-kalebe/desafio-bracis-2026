@@ -87,6 +87,90 @@ REGRAS DURAS:
 """
 
 
+#: Pedido da rodada ISOLADA: o documento vai DENTRO do prompt e o executor
+#: não tem repositório. Nenhum caminho, nenhuma menção ao desafio, nenhuma
+#: pista do avaliador.
+PEDIDO_ISOLADO = """Você é anotador especialista em jurisprudência brasileira.
+
+Abaixo está o texto de um acórdão. Marque TODAS as expressões que são citação
+a jurisprudência ou a legislação. Só isso: encontrar e delimitar. Não
+classifique, não julgue se a citação existe, não verifique nada.
+
+Responda SOMENTE com um objeto JSON, sem cercas de código e sem comentário:
+
+{{"citacoes": [{{"trecho": "..."}}]}}
+
+REGRAS DURAS:
+- `trecho` deve ser cópia LITERAL do texto, do primeiro ao último caractere da
+  citação, incluindo acentos e espaços. Não normalize, não corrija, não abrevie.
+- Não invente citação que não está no texto.
+- Marque apenas a expressão que identifica; não arraste a oração inteira.
+- Três citações numa enumeração são três entradas, nunca uma.
+
+TEXTO DO ACÓRDÃO:
+{texto}
+"""
+
+
+def preparar_isolado(destino: Path) -> Path:
+    """Monta o lote em que o executor NÃO pode ver o gabarito.
+
+    A primeira rodada desta baseline deu F1 = 1,0000 em 195 de 195, e o número
+    era artefato. O executor tinha acesso ao repositório e a transcrição mostra
+    o que ele abriu: `entregas/gen_n1_001.json` e `entregas/gen_n2_006.json` —
+    26 arquivos com `inicio`, `fim` e `trecho` exatos de cada citação, ou seja,
+    a resposta — e `solucao/avaliar_spans.py`, o avaliador. Leu também o
+    próprio `baseline_llm.py`, cuja docstring diz qual é o número a bater.
+
+    Nada disso foi má-fé do executor: pedir a um agente com repositório que
+    resolva uma tarefa cujo gabarito está na mesma pasta é **desenho errado do
+    experimento**. A correção é estrutural, não é instrução — aqui o texto vai
+    dentro do prompt, o executor não tem sistema de arquivos, e o pedido não
+    menciona desafio, avaliação nem número a bater.
+    """
+    destino.mkdir(parents=True, exist_ok=True)
+    tarefas = []
+    for doc in documentos(RAIZ):
+        tarefas.append({
+            "id": doc,
+            "out": str((destino / f"{doc}.json").resolve()),
+            "prompt": PEDIDO_ISOLADO.format(texto=texto_do_documento(doc, RAIZ)),
+        })
+    spec = destino / "spec.json"
+    spec.write_text(json.dumps({
+        "defaults": {"backend": "gemini", "expect": "json", "tipo": "extracao"},
+        "tasks": tarefas,
+    }, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{spec}: {len(tarefas)} acórdãos, um por chamada, sem repositório")
+    return spec
+
+
+def juntar_isolado(pasta: Path, saida: Path) -> Path:
+    """Junta as respostas por documento no mesmo JSONL que `pontuar` lê."""
+    linhas = []
+    faltando = []
+    for doc in documentos(RAIZ):
+        f = pasta / f"{doc}.json"
+        if not f.exists():
+            faltando.append(doc)
+            continue
+        bruto = f.read_text(encoding="utf-8").strip()
+        bruto = re.sub(r"^```(?:json)?|```$", "", bruto, flags=re.M).strip()
+        try:
+            o = json.loads(bruto)
+        except ValueError:
+            faltando.append(doc)
+            continue
+        linhas.append({"documento_id": doc,
+                       "citacoes": o.get("citacoes", []) if isinstance(o, dict) else []})
+    saida.write_text(
+        "\n".join(json.dumps(l, ensure_ascii=False) for l in linhas),
+        encoding="utf-8")
+    if faltando:
+        print(f"  sem resposta utilizável: {len(faltando)} — {faltando[:5]}")
+    return saida
+
+
 def preparar() -> Path:
     TRABALHO.mkdir(parents=True, exist_ok=True)
     entrada = TRABALHO / "entrada.jsonl"
@@ -200,7 +284,27 @@ def main() -> int:
     ap.add_argument("--pontuar", action="store_true")
     ap.add_argument("--tier", default="heavy")
     ap.add_argument("--saida", type=Path, default=TRABALHO / "saida.jsonl")
+    ap.add_argument("--isolado", action="store_true",
+                    help="executor SEM repositorio, documento dentro do prompt")
     args = ap.parse_args()
+
+    if args.isolado:
+        pasta = TRABALHO / "isolado"
+        spec = preparar_isolado(pasta)
+        if args.rodar:
+            print("chamando o lote isolado...", flush=True)
+            p = subprocess.run(
+                ["node", str(DEL), "run", str(spec)],
+                cwd=RAIZ.parents[1], capture_output=True, text=True,
+                encoding="utf-8", errors="replace")
+            print((p.stdout or "")[-1200:])
+            if p.returncode != 0:
+                print((p.stderr or "")[-800:])
+        args.saida = TRABALHO / "saida_isolada.jsonl"
+        juntar_isolado(pasta, args.saida)
+        print(json.dumps(pontuar(args.saida), ensure_ascii=False, indent=1,
+                         default=float))
+        return 0
 
     if args.preparar or args.rodar:
         entrada = preparar()
