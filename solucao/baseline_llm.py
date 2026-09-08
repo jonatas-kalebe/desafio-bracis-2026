@@ -183,19 +183,58 @@ def preparar() -> Path:
     return entrada
 
 
-def _localizar(texto: str, trecho: str, usados: list[tuple[int, int]]) -> tuple[int, int] | None:
-    """Primeira ocorrência ainda não usada. `None` se o trecho não existe."""
+def _localizar(
+    texto: str, trecho: str, usados: list[tuple[int, int]],
+    *, tolerar_espaco: bool = True,
+) -> tuple[int, int] | None:
+    """Primeira ocorrência ainda não usada. `None` se o trecho não existe.
+
+    POR QUE TOLERAR ESPAÇO
+    ----------------------
+    A rodada isolada devolveu 23 trechos que não existiam literalmente no
+    documento, e **todos** os exemplos perdidos tinham `\\n` no meio:
+    `'AgInt no Recurso\\nEspecial nº 1.620.021/PR'` virou
+    `'AgInt no Recurso Especial nº 1.620.021/PR'`. O modelo normalizou a
+    quebra de linha do PDF, que é o comportamento certo para quem lê e o
+    errado para quem precisa devolver cópia literal.
+
+    Cobrar isso como citação não encontrada mede **fidelidade de
+    transcrição**, não detecção de span — e o que a comparação com o extrator
+    de regras pergunta é se o modelo *achou* a citação. Por isso a busca
+    literal vem primeiro e a tolerante entra como segunda tentativa, com as
+    duas contagens reportadas lado a lado: quem quiser a régua estrita tem o
+    número, e quem quiser a régua de detecção também.
+
+    A tolerância é só sobre espaço em branco. Qualquer outra diferença —
+    acento trocado, número alterado, palavra a mais — continua sendo trecho
+    inexistente, porque aí não é transcrição, é invenção.
+    """
     if not trecho:
         return None
     inicio = 0
     while True:
         i = texto.find(trecho, inicio)
         if i < 0:
-            return None
+            break
         f = i + len(trecho)
         if not any(a < f and i < b for a, b in usados):
             return i, f
         inicio = i + 1
+
+    if not tolerar_espaco:
+        return None
+
+    # Segunda tentativa: mesma sequência de caracteres não-brancos, com
+    # qualquer espaçamento entre eles.
+    nucleo = trecho.split()
+    if not nucleo:
+        return None
+    padrao = re.compile(r"\s+".join(re.escape(p) for p in nucleo))
+    for m in padrao.finditer(texto):
+        i, f = m.start(), m.end()
+        if not any(a < f and i < b for a, b in usados):
+            return i, f
+    return None
 
 
 def pontuar(saida: Path) -> dict:
