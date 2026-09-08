@@ -92,7 +92,18 @@ def prever(caminho: Path, lote: int = 8, max_len: int = 512) -> dict[str, list]:
     pares = prever_conjunto(modelo, tok, packets, Config(max_len=max_len, espaco=espaco), lote)
     del modelo
     torch.cuda.empty_cache()
-    return {p.packet_id: prev for p, (_, _, prev) in zip(packets, pares)}
+
+    # `prever_conjunto` CONCATENA as janelas de 512 tokens sem desduplicar, e
+    # com metade de sobreposicao uma citacao na regiao comum sai duas vezes.
+    # Medido nesta metade: 150 spans crus, 121 distintos, 29 copias exatas.
+    # Contar as copias daria ao modelo um "melhor de quatro" que ele nao
+    # ganhou, e inflaria `deteccoes_fora_do_gabarito` com ruido de janela.
+    # A desduplicacao entra AQUI, e nao em `prever_conjunto`, porque aquele
+    # caminho tambem alimenta as rodadas LOCO -- trocar o decodificador com
+    # um treino em curso deixaria metade das rodadas medida de outro jeito.
+    from tagger.modelo.desduplicar import desduplicar
+    return {p.packet_id: desduplicar(prev)
+            for p, (_, _, prev) in zip(packets, pares)}
 
 
 def medir(previsoes: dict[str, list], *, passos: list[str] | None = None,
