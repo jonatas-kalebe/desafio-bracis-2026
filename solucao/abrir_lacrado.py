@@ -63,10 +63,17 @@ REGISTRO_DE_ABERTURA = DESAFIO / "aberturas_do_lacrado.jsonl"
 SOB_CONGELAMENTO = (
     "desafio_bracis/solucao/alinhar.py",
     "desafio_bracis/solucao/extrair.py",
+    "desafio_bracis/solucao/classificar.py",
     "desafio_bracis/solucao/uniao.py",
-    "desafio_bracis/solucao/avaliar_transformer.py",
     "desafio_bracis/solucao/particao.py",
 )
+
+#: `avaliar_transformer.py` saiu desta lista de proposito. `uniao.py` monta as
+#: previsoes com `carregar_previsoes(...)`, que le o cache de inferencia, e nao
+#: importa `avaliar_transformer` em lugar nenhum -- conferido. Mante-lo aqui
+#: fazia o portao recusar a corrida por causa de um arquivo fora do caminho
+#: confirmatorio, e portao que recusa por motivo irrelevante ensina quem o le a
+#: contorna-lo. A lista tem que ser exatamente o que altera o numero.
 
 
 def _git(*args: str) -> str:
@@ -129,20 +136,73 @@ def _registrar_abertura(resumo: dict) -> None:
         f.write(json.dumps(linha, ensure_ascii=False) + "\n")
 
 
-def abrir(checkpoint: str) -> dict:
-    """A corrida confirmatória. Cinco sistemas, mesmas citações, mesma métrica."""
-    from uniao import medir as medir_uniao
+#: Exatamente o que sai da corrida confirmatória. Lista fechada, e não um
+#: filtro do tipo `{k: m[k] for k in ... if k in m}`: aquele silencia a chave
+#: que não existe, e foi assim que a primeira versão deste arquivo teria
+#: gravado um resultado sem precisão nem F1 sem ninguém notar. `_achados` e
+#: `_perdidos` ficam de fora de propósito — são os exemplos errados, e lê-los
+#: é como um conjunto confirmatório deixa de ser confirmatório.
+AGREGADOS = (
+    "recall",
+    "precisao_contra_gabarito_nao_exaustivo",
+    "f1",
+    "vp", "fp", "fn",
+    "vazamento_char", "vazamento_char_juris", "vazamento_doc",
+    "overmask_char", "fracao_texto_removido",
+    "n_spans_emitidos", "spans_sem_ouro_nenhum", "docs_contaminados",
+    "recall_por_classe",
+    "tau",
+)
 
-    r = medir_uniao(checkpoint, parte="lacrado")
+
+def _agregado(m: dict) -> dict:
+    """Falha alto se a métrica sumiu, em vez de gravar um resultado incompleto."""
+    faltando = [k for k in AGREGADOS if k not in m]
+    if faltando:
+        raise SystemExit(
+            f"a corrida confirmatória não pode gravar sem {faltando}. "
+            f"`medir_politica` mudou de contrato e este arquivo não soube; "
+            f"conserte ANTES de abrir — não há segunda leitura.")
+    return {k: m[k] for k in AGREGADOS}
+
+
+def abrir(checkpoint: str) -> dict:
+    """A corrida confirmatória: as seis políticas, com o τ vindo do congelamento.
+
+    DUAS COISAS QUE ESTAVAM ERRADAS AQUI
+    ------------------------------------
+    A primeira versão chamava `uniao.medir()`, que devolve recall, exclusivos
+    e contagem de spans — e **não** devolve precisão, F1, vazamento nem
+    overmask. Ela confirmaria a conclusão sobre os exclusivos do transformer e
+    deixaria de fora o F1 que elege a política publicada. Não há segunda
+    leitura para consertar isso depois.
+
+    A segunda é pior e mais silenciosa: `uniao.tabela()` varre a grade de τ na
+    parte que recebe e fica com o τ de melhor F1. Chamada com
+    ``parte="lacrado"``, ela **escolheria o hiperparâmetro na metade lacrada** —
+    e a metade lacrada teria virado conjunto de desenvolvimento no ato de ser
+    aberta. O τ vem do `congelamento.json`, medido na metade AJUSTE, e é usado
+    como está mesmo que outro valor desse um número melhor aqui.
+    """
+    from uniao import POLITICAS, medir_politica, montar
+
+    cong = json.loads(CONGELAMENTO.read_text(encoding="utf-8"))
+    tau = cong["ensemble"]["tau_do_gate_de_confianca"]
+    decod = cong["ensemble"].get("decodificador", "desduplica")
+
+    dados = montar(checkpoint, "lacrado", decod)
+    medidas = {pol: medir_politica(dados, pol, tau if pol == "RULES+CONF" else 0.0)
+               for pol in POLITICAS}
     resumo = {
         "parte": "lacrado",
         "checkpoint": checkpoint,
-        "n_citacoes": r["n_citacoes"],
-        "n_documentos": r["n_documentos"],
-        "recall": r["recall"],
-        "exclusivos": r["exclusivos"],
-        "spans_produzidos": r["spans_produzidos"],
+        "tau_congelado": tau,
+        "decodificador": decod,
+        "politica_publicada": cong["ensemble"].get("politica_publicada"),
+        "n_documentos": len(dados),
+        "politicas": {pol: _agregado(m) for pol, m in medidas.items()},
     }
+    r = {"medidas": medidas}
     _registrar_abertura(resumo)
     (DESAFIO / "resultado_lacrado.json").write_text(
         json.dumps({"resumo": resumo, "bruto": r}, ensure_ascii=False, indent=1),
