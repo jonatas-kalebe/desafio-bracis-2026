@@ -92,7 +92,7 @@ def _impedimentos() -> list[str]:
 
     sujo = _git("status", "--porcelain")
     if sujo:
-        faltas.append(f"árvore suja ({len(sujo.splitlines())} arquivos) — "
+        faltas.append(f"árvore suja ({len(sujo.split(chr(10)))} arquivos) — "
                       f"um número confirmatório medido assim não é confirmatório")
 
     if commit:
@@ -102,8 +102,11 @@ def _impedimentos() -> list[str]:
                 faltas.append(f"{caminho} mudou depois do congelamento {commit[:8]}")
 
     if REGISTRO_DE_ABERTURA.exists():
-        n = len([x for x in REGISTRO_DE_ABERTURA.read_text(
-            encoding="utf-8").split("\n") if x.strip()])
+        # Leitor canônico: `splitlines()` quebra em U+2028/U+2029, e uma linha
+        # partida faria o registro de aberturas mentir **para baixo** —
+        # exatamente o erro que este arquivo existe para tornar impossível.
+        from tagger.dados.persistencia import ler_jsonl
+        n = len(ler_jsonl(REGISTRO_DE_ABERTURA))
         if n:
             faltas.append(
                 f"a metade lacrada JÁ FOI ABERTA {n}x — ver "
