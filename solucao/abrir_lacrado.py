@@ -1,0 +1,180 @@
+"""Abre a metade lacrada do BRACIS — uma vez, e com prova de que foi uma vez.
+
+    python -m solucao.abrir_lacrado --conferir   # o que falta para poder abrir
+    python -m solucao.abrir_lacrado --abrir      # a corrida confirmatória
+
+POR QUE ISTO É UM MÓDULO
+------------------------
+Os 13 acórdãos lacrados valem exatamente uma leitura. Depois dela, qualquer
+ajuste feito olhando o resultado — um limiar, um passo do alinhamento, a
+política do ensemble — transforma a segunda leitura em desenvolvimento, e não
+existe jeito de desfazer. O valor do lacre não está no arquivo: está em nunca
+ter sido consultado.
+
+A disciplina não sobrevive à boa intenção. Sobrevive a uma trava que se recusa
+a rodar enquanto as premissas não estiverem congeladas, e a um registro que
+torna a segunda abertura visível.
+
+O QUE TEM QUE ESTAR CONGELADO ANTES
+------------------------------------
+Decodificador, alinhamento, regras, ensemble e normalização — em
+`congelamento.json`, com o commit em que foram fixados. Se qualquer arquivo
+listado ali mudou depois desse commit, a corrida é recusada: o que seria
+medido não é o que foi congelado.
+
+E a árvore precisa estar limpa. Um número confirmatório medido em árvore suja
+não é confirmatório; é uma anedota com casas decimais.
+
+O QUE SAI, E O QUE NÃO SAI
+---------------------------
+Sai **agregado**: recall, precisão, F1, por classe, número de extras, número
+de perdidos — para os cinco sistemas, sobre exatamente as mesmas citações,
+com a mesma normalização e o mesmo IoU.
+
+**Não sai exemplo errado.** Ler os erros de um conjunto confirmatório é como
+ele deixa de ser confirmatório: a próxima ideia de conserto vem deles, e aí o
+número já era desenvolvimento. Os exemplos ficam gravados no arquivo de saída,
+para depois — quando o número já estiver escrito e não puder mais ser
+influenciado por eles.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+DESAFIO = AQUI.parent
+RAIZ = DESAFIO.parent
+
+sys.path.insert(0, str(AQUI))
+sys.path.insert(0, str(RAIZ))
+
+CONGELAMENTO = DESAFIO / "congelamento.json"
+REGISTRO_DE_ABERTURA = DESAFIO / "aberturas_do_lacrado.jsonl"
+
+#: O que precisa estar congelado. Mudou depois do commit do congelamento?
+#: Então o que se mediria não é o que se congelou.
+SOB_CONGELAMENTO = (
+    "desafio_bracis/solucao/alinhar.py",
+    "desafio_bracis/solucao/extrair.py",
+    "desafio_bracis/solucao/uniao.py",
+    "desafio_bracis/solucao/avaliar_transformer.py",
+    "desafio_bracis/solucao/particao.py",
+)
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=RAIZ, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _impedimentos() -> list[str]:
+    """Tudo que falta para a corrida ser confirmatória. Vazio = pode abrir."""
+    faltas: list[str] = []
+
+    if not CONGELAMENTO.exists():
+        faltas.append(
+            f"{CONGELAMENTO.name} não existe — decodificador, alinhamento, "
+            f"regras, ensemble e normalização precisam estar fixados antes")
+        return faltas
+
+    d = json.loads(CONGELAMENTO.read_text(encoding="utf-8"))
+    for chave in ("alinhamento", "ensemble", "normalizacao", "commit"):
+        if chave not in d:
+            faltas.append(f"congelamento sem `{chave}`")
+    commit = d.get("commit")
+
+    sujo = _git("status", "--porcelain")
+    if sujo:
+        faltas.append(f"árvore suja ({len(sujo.splitlines())} arquivos) — "
+                      f"um número confirmatório medido assim não é confirmatório")
+
+    if commit:
+        for caminho in SOB_CONGELAMENTO:
+            mudou = _git("diff", "--name-only", commit, "--", caminho)
+            if mudou:
+                faltas.append(f"{caminho} mudou depois do congelamento {commit[:8]}")
+
+    if REGISTRO_DE_ABERTURA.exists():
+        n = len([x for x in REGISTRO_DE_ABERTURA.read_text(
+            encoding="utf-8").split("\n") if x.strip()])
+        if n:
+            faltas.append(
+                f"a metade lacrada JÁ FOI ABERTA {n}x — ver "
+                f"{REGISTRO_DE_ABERTURA.name}. A segunda leitura não é "
+                f"confirmatória, e não há como fazer com que seja")
+    return faltas
+
+
+def _registrar_abertura(resumo: dict) -> None:
+    """Append-only. É o que torna a segunda abertura visível."""
+    linha = {
+        "quando": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "commit": _git("rev-parse", "HEAD"),
+        "congelamento": json.loads(
+            CONGELAMENTO.read_text(encoding="utf-8")).get("commit"),
+        "sha256_do_resultado": hashlib.sha256(
+            json.dumps(resumo, sort_keys=True).encode()).hexdigest()[:16],
+    }
+    with REGISTRO_DE_ABERTURA.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+
+
+def abrir(checkpoint: str) -> dict:
+    """A corrida confirmatória. Cinco sistemas, mesmas citações, mesma métrica."""
+    from uniao import medir as medir_uniao
+
+    r = medir_uniao(checkpoint, parte="lacrado")
+    resumo = {
+        "parte": "lacrado",
+        "checkpoint": checkpoint,
+        "n_citacoes": r["n_citacoes"],
+        "n_documentos": r["n_documentos"],
+        "recall": r["recall"],
+        "exclusivos": r["exclusivos"],
+        "spans_produzidos": r["spans_produzidos"],
+    }
+    _registrar_abertura(resumo)
+    (DESAFIO / "resultado_lacrado.json").write_text(
+        json.dumps({"resumo": resumo, "bruto": r}, ensure_ascii=False, indent=1),
+        encoding="utf-8")
+    return resumo
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--abrir", action="store_true",
+                    help="roda a corrida confirmatória; irreversível")
+    ap.add_argument("--checkpoint",
+                    default="legal-bert-ptbr__r1_v1_tamanho_de_controle")
+    a = ap.parse_args()
+
+    faltas = _impedimentos()
+    if faltas:
+        print("A metade lacrada NÃO pode ser aberta ainda:\n")
+        for f in faltas:
+            print(f"  - {f}")
+        print("\nEnquanto isso, a metade AJUSTE responde tudo que é de "
+              "desenvolvimento.")
+        return 1
+
+    if not a.abrir:
+        print("Tudo congelado. `--abrir` roda a corrida confirmatória — "
+              "uma vez, e fica registrado.")
+        return 0
+
+    resumo = abrir(a.checkpoint)
+    print(json.dumps(resumo, ensure_ascii=False, indent=1))
+    print("\nRegistrado em", REGISTRO_DE_ABERTURA.name,
+          "— a partir daqui, esta metade não mede mais nada.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
