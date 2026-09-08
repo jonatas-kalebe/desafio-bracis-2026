@@ -129,7 +129,12 @@ RX_COM_CLASSE = re.compile(
 
 #: Identificador do TST, que vem colado: `TST-ED-E-ED-RR-41200-79.2011.5.21.0005`
 RX_TST = re.compile(
-    r"\bTST[\s\-][A-Za-z\-]{1,24}[\s\-]\d[\d.\-\s]{6,40}\d", re.IGNORECASE)
+    # Os espaços em volta do hífen são a grafia real: o goldenset traz
+    # `TST- ED - E-ED-RR-41200-79.2011.5.21.0005`. Sem eles o padrão falhava
+    # e sobrava só o `RR-41200-79...` do fim — span curto demais para casar
+    # por IoU, ou seja, uma citação perdida **e** um falso positivo.
+    r"\bTST[\s\-]+(?:[A-Za-z]{1,6}[\s\-]+){1,6}\d[\d.\-\s]{6,40}\d",
+    re.IGNORECASE)
 
 #: CNJ solto, sem classe antes.
 RX_CNJ = re.compile(
@@ -151,7 +156,10 @@ RX_SUMULA = re.compile(
 #: ocorrências do goldenset (`Temá 2.680 da repercussão geral`) eram perdidas
 #: inteiras. O `[aá]` final é ruído de OCR, não concordância.
 RX_TEMA = re.compile(
-    r"\bTem[aá]s?\s*(?:n?[º°o]?\.?\s*)?\d{1,3}(?:\.\d{3})*"
+    # A vogal final aceita todo acento porque o ruído do nível 2 não respeita
+    # ortografia: o goldenset traz `Temã 2.680`, com til. Escrever `[aá]` de
+    # cabeça — o acento que faria sentido — deixava a citação de fora.
+    r"\bTem[aáàâã]s?\s*(?:n?[º°o]?\.?\s*)?\d{1,3}(?:\.\d{3})*"
     r"(?:\s*d[ae]\s*repercuss[ãa]o\s*geral)?"
     r"(?:\s*/\s*(?:STF|STJ|TST|TSE|STM))?",
     re.IGNORECASE)
@@ -173,21 +181,51 @@ RX_ARTIGO = re.compile(
     re.IGNORECASE)
 
 #: As formas genéricas — sem número, portanto nunca `real`.
+#: O nome do relator, e **só** ele. A primeira versão terminava a citação
+#: genérica com `[^.;]{0,60}`, que engolia a oração seguinte:
+#: `Rcl de 2021, Rel.\nMin. Rosa Weber, no ponto em que afastou…` — span longo
+#: demais, IoU abaixo de 0,5, e a citação contava como perdida **e** como
+#: falso positivo. Nome próprio casa com maiúscula inicial ou caixa alta
+#: inteira, porque o corpus tem as duas (`Rosa Weber`, `CARLOS AUGUSTO`).
+_NOME_PROPRIO = (
+    r"(?:[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*"
+    r"(?:\s+(?:d[aeo]s?\s+)?[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*){0,4})"
+)
+
+#: O nome do tribunal por extenso, fechado. `[^.;]{0,45}` passava de
+#: `Superior Tribunal de Justiça` e continuava pela oração adiante.
+_TRIBUNAL_EXTENSO = (
+    r"(?:Supremo\s+Tribunal\s+Federal"
+    r"|Superior\s+Tribunal\s+(?:de\s+Justi[çc]a|Militar|do\s+Trabalho)"
+    r"|Tribunal\s+Superior\s+(?:do\s+Trabalho|Eleitoral)"
+    r"|tribunais\s+superiores)"
+)
+
 RX_GENERICA = re.compile(
     r"(?:"
     r"(?:julgado|precedente|ac[óo]rd[ãa]o|decis[ãa]o|entendimento)\s+"
     r"(?:d[oa]\s+)?(?:STF|STJ|TST|TSE|STM)[^.;]{0,90}?"
-    r"(?:relatoria|Rel\.?\s*Min\.?|relator)[^.;]{0,60}"
+    r"(?:relatoria|Rel\.?\s*Min\.?|relator)\s*(?:de\s+)?" + _NOME_PROPRIO +
     r"|"
     r"(?:" + _ALT_CLASSES + r")\s+(?:d[oa]\s+(?:STF|STJ|TST|TSE|STM)\s*,?\s*)?"
-    r"de\s+\d{4}\s*,\s*(?:Rel\.?\s*Min\.?|relatoria)[^.;]{0,60}"
+    r"de\s+\d{4}\s*,\s*(?:Rel\.?\s*Min\.?|relatoria)\s*(?:de\s+)?" + _NOME_PROPRIO +
     r"|"
     r"artigo\s+correspondente\s+d[oa]\s+[^,;.\n]{3,60}"
     r"|"
-    r"(?:jurisprud[êe]ncia|entendimento)\s+(?:pac[íi]fic[ao]|consolidad[ao])"
-    r"[^.;]{0,50}"
+    # `reiterados precedentes do Superior Tribunal de Justiça`: o desafio anota
+    # isto como `incompleta` — identifica um tribunal e uma tese, sem chegar a
+    # um julgado. O nome por extenso é obrigatório; a sigla sozinha
+    # ("precedentes do STJ") não aparece anotada.
+    r"(?:reiterados|sucessivos|in[úu]meros|diversos|v[áa]rios)\s+"
+    r"(?:precedentes|julgados|ac[óo]rd[ãa]os)\s+d[oa]s?\s+" + _TRIBUNAL_EXTENSO +
     r")",
     re.IGNORECASE)
+
+# NOTA sobre o que **saiu** daqui: o padrão `jurisprudência pacífica desta
+# Corte` foi removido. Ele é jurisprudência genuína — e é `GENERIC_JURIS` na
+# ontologia do tagger —, mas o desafio **não** a anota como citação: eram 5
+# dos 6 falsos positivos, todos de `incompleta`. As duas tarefas discordam de
+# propósito, e a diferença é do desafio, não do corpus.
 
 
 @dataclass(frozen=True)
@@ -268,8 +306,14 @@ def extrair(texto: str) -> list[Span]:
     for m in RX_ARTIGO.finditer(texto):
         juntar(m, "normativa")
     for m in RX_TST.finditer(texto):
-        if not _e_distrator(texto, m.start()):
-            juntar(m, "identificada")
+        # O distrator `Processo nº` NÃO se aplica aqui. Ele existe porque
+        # `Processo nº <número>` costuma ser o número dos próprios autos — mas
+        # `Processo nº TST-ED-E-ED-RR-…` traz a sigla de outro tribunal no
+        # meio do identificador, e isso é justamente o que diz que a
+        # referência é externa. Medido: a regra genérica descartava a citação
+        # e sobrava só o `RR-41200-79…` do fim, curto demais para casar por
+        # IoU — uma citação perdida e um falso positivo, do mesmo trecho.
+        juntar(m, "identificada")
     for m in RX_COM_CLASSE.finditer(texto):
         if not _e_distrator(texto, m.start()):
             juntar(m, "identificada")

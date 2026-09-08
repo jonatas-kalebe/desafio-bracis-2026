@@ -85,8 +85,11 @@ NOMES_DE_LEI: list[tuple[str, str]] = [
 #: exatamente o erro que a penalidade τ pune em dobro.
 _RX_ARTIGO = re.compile(
     r"\bart(?:igo)?s?\.?\s*(\d{1,3}(?:\.\d{3})+|\d{1,4})", re.IGNORECASE)
+#: O `S` inicial também é vítima do OCR — o goldenset traz `5úmula 211 do
+#: STJ` —, e a forma abreviada `Súm. 166` aparece do mesmo jeito. Sem as duas,
+#: a súmula não resolvia e uma citação `real` saía como `inventada`.
 _RX_SUMULA = re.compile(
-    r"\bs[uú5]mula\s*(vinculante\s*)?(?:n?[º°o]?\.?\s*)?(\d{1,4})",
+    r"\b[s5][uú5](?:mula|m\.)\s*(vinculante\s*)?(?:n?[º°o]?\.?\s*)?(\d{1,4})",
     re.IGNORECASE)
 _RX_TRIBUNAL = re.compile(r"\b(STF|STJ|TST|TSE|STM)\b", re.IGNORECASE)
 
