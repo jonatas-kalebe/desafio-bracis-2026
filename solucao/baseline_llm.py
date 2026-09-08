@@ -183,6 +183,12 @@ def preparar() -> Path:
     return entrada
 
 
+def _linhas_jsonl(texto: str) -> list[str]:
+    """Quebra JSONL so em `\n`; `splitlines()` corrompe em silencio."""
+    return [l for l in texto.split("
+") if l.strip()]
+
+
 def _localizar(
     texto: str, trecho: str, usados: list[tuple[int, int]],
     *, tolerar_espaco: bool = True,
@@ -240,7 +246,10 @@ def _localizar(
 def pontuar(saida: Path) -> dict:
     """Recall, precisão e F1 de **span**, por IoU >= 0,5 — o critério do desafio."""
     respostas: dict[str, list] = {}
-    for linha in saida.read_text(encoding="utf-8").splitlines():
+    # A resposta da LLM e JSONL, e `splitlines()` quebra em ` ` e
+    # `` -- que uma LLM produz sem esforco nenhum ao copiar texto de
+    # PDF. Ver `tagger/testes/test_leitura_de_jsonl.py`.
+    for linha in _linhas_jsonl(saida.read_text(encoding="utf-8")):
         linha = linha.strip()
         if not linha:
             continue
