@@ -184,9 +184,10 @@ def spans_das_regras(texto: str, *, sumula_e_jurisprudencia: bool = False
                      ) -> list[Deteccao]:
     """`extrair.py`, com a tradução `familia -> tipo` do `classificar.py`.
 
-    `sumula_e_jurisprudencia` é o **diagnóstico** de D-27, não uma política:
-    troca só o `tipo` das súmulas, sem tocar em span nenhum. Ver
-    `diagnostico_sumula`.
+    `sumula_e_jurisprudencia` é um **diagnóstico**, não uma política: troca só
+    o `tipo` das súmulas, sem tocar em span nenhum. Ver `diagnostico_sumula`.
+    Nada aqui é a saída publicada do extrator — `extrair.py` e
+    `classificar.py` não são tocados.
     """
     from extrair import RX_SUMULA, extrair
     fora = []
@@ -599,6 +600,11 @@ def montar(checkpoint: str = CHECKPOINT, parte: str = "ajuste",
             "regras_sumula_juris": spans_das_regras(
                 texto, sumula_e_jurisprudencia=True),
             "transformer": spans_do_transformer(texto, p["crus"], p["escore_de"]),
+            # Os spans **antes** do alinhamento. `erros.py` precisa deles para
+            # a categoria `subtoken_quebrado`: depois de `costurar`, o
+            # estilhaço já foi consertado e a evidência de que ele existiu
+            # desapareceu.
+            "crus": p["crus"],
         })
     return dados
 
@@ -608,10 +614,15 @@ def diagnostico_sumula(dados: list[dict]) -> dict:
 
     Os cinco spans exclusivos do transformer na metade AJUSTE são **cinco
     súmulas**. As regras acham as cinco, com IoU = 1,000 — borda perfeita.
-    O casamento falha porque `classificar.py` responde `tipo = lei` para
-    súmula e o anotador humano responde `tipo = jurisprudencia`. Não é
-    detecção: é **uma decisão taxonômica**, e ela é a única coisa que a união
-    estava comprando.
+    O casamento falha por taxonomia: `extrair.py` casa a súmula em
+    `RX_SUMULA` e a arquiva como `familia = normativa`, o `_FAMILIA` deste
+    módulo traduz `normativa -> lei`, e o anotador humano responde
+    `tipo = jurisprudencia`. Não é detecção: é **uma decisão taxonômica**, e
+    ela é a única coisa que a união estava comprando.
+
+    A cadeia inteira está fora deste arquivo menos o último elo, e é por isso
+    que o conserto não se faz aqui: mudar `_FAMILIA` mudaria o número da linha
+    de base publicada sem que `extrair.py` tivesse mudado de opinião.
 
     O teste troca só o `tipo` das súmulas nas regras e mede de novo, com o
     transformer fora. Se a hipótese estiver certa, `RULES` sozinho alcança ou
@@ -634,6 +645,127 @@ def diagnostico_sumula(dados: list[dict]) -> dict:
         "RULES(súmula=juris)": {k: v for k, v in r.items() if not k.startswith("_")},
         "UNION(súmula=juris)": {k: v for k, v in u.items() if not k.startswith("_")},
     }
+
+
+# ---------------------------------------------------------------------------
+# O que exatamente o transformer acrescenta às regras
+# ---------------------------------------------------------------------------
+
+
+def _melhor_sobreposto(c, spans: list[Deteccao]) -> tuple[Deteccao | None, float]:
+    """O span que mais cobre a citação de ouro, e o IoU. Desempate por posição."""
+    melhor, valor = None, 0.0
+    for s in sorted(spans, key=lambda s: (s.inicio, s.fim)):
+        v = iou((c.inicio, c.fim), (s.inicio, s.fim))
+        if v > valor:
+            melhor, valor = s, v
+    return melhor, valor
+
+
+def _veredito(c, r: Deteccao | None, v: float) -> str:
+    """Por que as regras não levaram o crédito desta citação.
+
+    A distinção que interessa é uma só: **as regras acharam o texto?** Se
+    acharam com a borda certa e perderam o crédito por causa do `tipo`, o que
+    o transformer acrescentou não foi detecção — foi um voto taxonômico, e
+    isso se conserta na tabela de classes, não com um segundo modelo.
+    """
+    if r is None or v == 0.0:
+        return "nao_detectado"          # as regras não marcaram nada ali
+    if v < 0.5:
+        return "fronteira"              # marcaram, mas a borda não casa
+    if r.tipo != c.tipo:
+        return "taxonomia"              # borda certa, `tipo` divergente
+    return "casamento_um_para_um"       # borda e tipo certos: outra citação levou o par
+
+
+def caracterizar_exclusivos(dados: list[dict]) -> dict:
+    """As citações que só o transformer acha, uma a uma, com o motivo.
+
+    É a pergunta "o que exatamente o transformer acrescenta às regras?", e
+    respondê-la com um número (`+5 citações`) esconde a resposta. As cinco
+    precisam ser lidas: se as regras marcaram o mesmo texto com a mesma borda
+    e perderam por `tipo`, o ganho da união é **taxonômico**, e a união é a
+    forma cara de consertar uma linha da tabela de classes.
+
+    Vão junto as citações que ninguém acha, pelo motivo simétrico: elas dizem
+    onde nenhum dos dois braços tem o que oferecer, e é lá que a anotação
+    humana (D-23) é o único caminho.
+    """
+    from extrair import RX_SUMULA
+
+    base = {n: medir_politica(dados, n) for n in ("RULES", "TRANSFORMER")}
+    so_transf = base["TRANSFORMER"]["_achados"] - base["RULES"]["_achados"]
+    todos = {(c.documento_id, c.citacao_id) for d in dados for c in d["ouro"]}
+    ninguem = todos - base["RULES"]["_achados"] - base["TRANSFORMER"]["_achados"]
+
+    def _fichas(alvo: set) -> list[dict]:
+        fora = []
+        for d in dados:
+            for c in d["ouro"]:
+                if (c.documento_id, c.citacao_id) not in alvo:
+                    continue
+                r, vr = _melhor_sobreposto(c, d["regras"])
+                t, vt = _melhor_sobreposto(c, d["transformer"])
+                fora.append({
+                    "id": f"{c.documento_id}/{c.citacao_id}",
+                    "trecho_de_ouro": c.trecho,
+                    "tipo_de_ouro": c.tipo,
+                    "classe_de_ouro": c.classificacao,
+                    "e_sumula": bool(RX_SUMULA.search(c.trecho)),
+                    "regras": None if r is None else {
+                        "trecho": r.texto, "tipo": r.tipo, "rotulo": r.rotulo,
+                        "iou": round(vr, 4),
+                    },
+                    "transformer": None if t is None else {
+                        "trecho": t.texto, "tipo": t.tipo, "rotulo": t.rotulo,
+                        "iou": round(vt, 4), "escore": t.escore,
+                    },
+                    "veredito": _veredito(c, r, vr),
+                })
+        return sorted(fora, key=lambda f: f["id"])
+
+    fichas = _fichas(so_transf)
+    orfas = _fichas(ninguem)
+    vereditos = collections.Counter(f["veredito"] for f in fichas)
+    # `so_transf ∪ ninguem` é, por definição, o conjunto de falsos negativos
+    # das regras: toda citação que as regras perdem ou o transformer acha, ou
+    # ninguém acha. Categorizá-lo inteiro responde a pergunta simétrica —
+    # "onde as regras perdem?" — sem uma segunda passada.
+    todos_fn = collections.Counter(f["veredito"] for f in (*fichas, *orfas))
+    return {
+        "pergunta": "o que exatamente o transformer acrescenta às regras?",
+        "n_exclusivos_do_transformer": len(fichas),
+        "vereditos": dict(vereditos),
+        "vereditos_de_todos_os_fn_das_regras": dict(todos_fn),
+        "n_fn_das_regras": len(fichas) + len(orfas),
+        "quantos_sao_sumula": sum(f["e_sumula"] for f in fichas),
+        "quantos_com_borda_perfeita_nas_regras": sum(
+            1 for f in fichas
+            if f["regras"] and f["regras"]["iou"] == 1.0),
+        "resposta": _resposta(fichas, vereditos),
+        "exclusivos_do_transformer": fichas,
+        "n_que_ninguem_acha": len(orfas),
+        "que_ninguem_acha": orfas,
+    }
+
+
+def _resposta(fichas: list[dict], vereditos: collections.Counter) -> str:
+    """A frase que a caracterização autoriza — e só ela."""
+    if not fichas:
+        return "o transformer não acrescenta nenhuma citação às regras"
+    if vereditos.get("taxonomia") == len(fichas):
+        forma = ("súmulas" if all(f["e_sumula"] for f in fichas)
+                 else "citações")
+        return (f"nenhuma detecção nova: as {len(fichas)} são {forma} que as "
+                f"regras já marcam, e que perdem o crédito só porque "
+                f"`extrair.py` as arquiva como `familia = normativa` (que "
+                f"vira `tipo = lei`) onde o anotador humano responde "
+                f"`tipo = jurisprudencia`. O que a união compra é um voto de "
+                f"taxonomia, não um detector")
+    return (f"{vereditos.get('nao_detectado', 0)} detecções de fato novas, "
+            f"{vereditos.get('fronteira', 0)} consertos de fronteira e "
+            f"{vereditos.get('taxonomia', 0)} discordâncias de taxonomia")
 
 
 # ---------------------------------------------------------------------------
@@ -670,7 +802,15 @@ def _matriz_de_erros(medidas: dict[str, dict]) -> dict:
 
 
 def _exclusivos(medidas: dict[str, dict]) -> dict[str, int]:
-    """Citações que só esta política acha — entre as políticas da tabela."""
+    """Citações que só esta política acha — entre as políticas da tabela.
+
+    Esta coluna dá **zero em todas as linhas**, e o zero é o resultado, não um
+    defeito: `UNION` contém a saída de todas as outras cinco, então nenhuma
+    delas encontra uma citação que `UNION` perca. É a forma mais curta de
+    dizer que a união domina em recall — e não diz nada sobre F1, que é onde a
+    tabela se decide. Quem acrescenta o quê está em
+    `caracterizar_exclusivos`, que compara os **detectores**, não as políticas.
+    """
     fora = {}
     for nome, m in medidas.items():
         outros: set = set()
@@ -704,6 +844,8 @@ def tabela(checkpoint: str = CHECKPOINT, parte: str = "ajuste",
 
     exclusivos = _exclusivos(medidas)
     matriz = _matriz_de_erros(medidas)
+    saida_varredura = [{k: v for k, v in r.items() if not k.startswith("_")}
+                       for r in varredura]
 
     saida = {
         "parte": parte,
@@ -713,10 +855,7 @@ def tabela(checkpoint: str = CHECKPOINT, parte: str = "ajuste",
         "n_documentos": len(dados),
         "n_citacoes": sum(len(d["ouro"]) for d in dados),
         "tau_escolhido_na_metade_ajuste": tau,
-        "varredura_tau": [
-            {k: v for k, v in r.items() if not k.startswith("_")}
-            for r in varredura
-        ],
+        "varredura_tau": saida_varredura,
         "politicas": {
             p: {**{k: v for k, v in m.items() if not k.startswith("_")},
                 "exclusivos_entre_as_politicas": exclusivos[p]}
@@ -730,9 +869,69 @@ def tabela(checkpoint: str = CHECKPOINT, parte: str = "ajuste",
             "ids_ninguem": sorted(f"{d}/{c}" for d, c in ninguem),
         },
         "erros_compartilhados": matriz,
+        "caracterizacao_dos_exclusivos": caracterizar_exclusivos(dados),
         "diagnostico_sumula": diagnostico_sumula(dados),
+        "leitura": _leitura(medidas, saida_varredura, tau),
     }
     return saida
+
+
+def _leitura(medidas: dict[str, dict], varredura: list[dict], tau: float) -> dict:
+    """Qual política ganha, por quanto, e se a diferença é de uma citação.
+
+    Com 96 citações, uma citação vale 0,0104 de recall. Uma tabela em que o
+    primeiro e o segundo colocado diferem por menos do que isso não elegeu
+    ninguém, e escrever "X vence" nesse caso é ler ruído. O pré-registro
+    `EXP-ENSEMBLE-BRACIS` fixou essa margem antes de a tabela existir.
+
+    O segundo colocado é o melhor **entre as políticas que produzem uma saída
+    diferente da campeã**. `RULES+CONF` no τ ótimo emite exatamente os spans
+    de `RULES` — comparar as duas mediria a distância de uma política a si
+    mesma e reportaria vantagem 0,0000 como se fosse empate técnico entre
+    ideias distintas.
+    """
+    n = max(m["vp"] + m["fn"] for m in medidas.values())
+    margem = 1 / n if n else 0.0
+    ordem = sorted(medidas.items(), key=lambda kv: (-kv[1]["f1"], kv[0]))
+    p1, m1 = ordem[0]
+    assinatura = (m1["vp"], m1["fp"], m1["fn"], m1["n_spans_emitidos"])
+    distintas = [(p, m) for p, m in ordem[1:]
+                 if (m["vp"], m["fp"], m["fn"], m["n_spans_emitidos"]) != assinatura]
+    p2, m2 = distintas[0] if distintas else (None, None)
+    alias = [p for p, m in ordem[1:]
+             if (m["vp"], m["fp"], m["fn"], m["n_spans_emitidos"]) == assinatura]
+
+    # O gate de confiança: em que τ ele deixa de deixar o transformer entrar.
+    # Se o τ ótimo é o que zera o transformer, o gate não separou os spans bons
+    # dos ruins — ele desligou o braço inteiro, e isso é um resultado.
+    spans_rules = medidas["RULES"]["n_spans_emitidos"]
+    gate_desliga = any(r["tau"] == tau and r["n_spans_emitidos"] == spans_rules
+                       for r in varredura)
+    melhor_conf_com_transformer = max(
+        (r for r in varredura if r["n_spans_emitidos"] > spans_rules),
+        key=lambda r: r["f1"], default=None)
+
+    return {
+        "campeao_em_f1": p1,
+        "f1": m1["f1"],
+        "segundo_distinto": p2,
+        "f1_do_segundo": m2["f1"] if m2 else None,
+        "vantagem": round(m1["f1"] - m2["f1"], 4) if m2 else None,
+        "empatam_por_construcao": alias,
+        "uma_citacao_vale": round(margem, 4),
+        "vantagem_maior_que_uma_citacao": (
+            (m1["f1"] - m2["f1"]) > margem if m2 else None),
+        "campeao_em_recall": max(medidas, key=lambda p: medidas[p]["recall"]),
+        "gate_de_confianca": {
+            "tau_otimo": tau,
+            "no_tau_otimo_o_transformer_fica_de_fora": gate_desliga,
+            "melhor_f1_com_o_transformer_ligado": (
+                melhor_conf_com_transformer["f1"]
+                if melhor_conf_com_transformer else None),
+            "no_tau": (melhor_conf_com_transformer["tau"]
+                       if melhor_conf_com_transformer else None),
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -805,6 +1004,11 @@ def _linha(nome: str, m: dict) -> str:
 def _imprimir(r: dict) -> None:
     cab = ("politica", "rec", "prec", "F1", "L_char", "L_doc", "overmask",
            "FP_span", "excl")
+    print(f"ouro: {r['ouro']}   parte: {r['parte']}   "
+          f"{r['n_citacoes']} citações em {r['n_documentos']} documentos")
+    print(f"decodificador: {r['decodificador']}   "
+          f"τ escolhido na metade AJUSTE: {r['tau_escolhido_na_metade_ajuste']}")
+    print()
     print(f"{cab[0]:<20}" + "".join(f"{c:>10}" for c in cab[1:]))
     for p in POLITICAS:
         print(_linha(p, r["politicas"][p]))
@@ -813,6 +1017,42 @@ def _imprimir(r: dict) -> None:
     for nome, m in r["diagnostico_sumula"].items():
         if isinstance(m, dict):
             print(_linha(nome, m))
+
+    print("-" * 100)
+    c = r["caracterizacao_dos_exclusivos"]
+    print(f"OS {c['n_exclusivos_do_transformer']} EXCLUSIVOS DO TRANSFORMER "
+          f"— {c['quantos_sao_sumula']} súmulas, "
+          f"{c['quantos_com_borda_perfeita_nas_regras']} com borda perfeita "
+          f"nas regras")
+    for f in c["exclusivos_do_transformer"]:
+        reg = f["regras"]
+        print(f"  {f['id']:<18} {f['veredito']:<22} ouro[{f['tipo_de_ouro']}] "
+              f"{f['trecho_de_ouro']!r}")
+        if reg:
+            print(f"  {'':<18} regras[{reg['tipo']}/{reg['rotulo']}] "
+                  f"IoU={reg['iou']:.4f} {reg['trecho']!r}")
+    print(f"  -> {c['resposta']}")
+    if c["que_ninguem_acha"]:
+        print(f"\n  {c['n_que_ninguem_acha']} que ninguém acha:")
+        for f in c["que_ninguem_acha"]:
+            print(f"  {f['id']:<18} {f['veredito']:<22} ouro[{f['tipo_de_ouro']}]"
+                  f" {f['trecho_de_ouro']!r}")
+
+    print("-" * 100)
+    l = r["leitura"]
+    print(f"CAMPEÃO EM F1: {l['campeao_em_f1']} ({l['f1']:.4f}) sobre "
+          f"{l['segundo_distinto']} ({l['f1_do_segundo']:.4f}); vantagem "
+          f"{l['vantagem']:.4f}, e uma citação vale {l['uma_citacao_vale']:.4f} "
+          f"— {'decide' if l['vantagem_maior_que_uma_citacao'] else 'NÃO decide'}")
+    if l["empatam_por_construcao"]:
+        print(f"  emitem exatamente a mesma saída do campeão: "
+              f"{', '.join(l['empatam_por_construcao'])}")
+    g = l["gate_de_confianca"]
+    print(f"  gate de confiança: τ ótimo = {g['tau_otimo']}; "
+          f"transformer fica de fora = "
+          f"{g['no_tau_otimo_o_transformer_fica_de_fora']}; melhor F1 com ele "
+          f"ligado = {g['melhor_f1_com_o_transformer_ligado']} (τ={g['no_tau']})")
+    print(f"  campeão em recall: {l['campeao_em_recall']}")
 
 
 def main() -> int:
