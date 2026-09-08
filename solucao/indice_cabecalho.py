@@ -83,6 +83,81 @@ def digitos(texto: str) -> str:
     return re.sub(r"\D", "", texto or "")
 
 
+#: CNJ com a parte sequencial **curta**. O padrão canônico tem 7 dígitos antes
+#: do hífen, mas o texto raramente traz os zeros à esquerda: a Justiça
+#: Eleitoral escreve `378-82.2016.6.05.0151` e o TST escreve
+#: `3400-05.2011.5.21.0009`. Sem preencher, esses números não batem com nada.
+#: Medido: eram **17 das 33 citações erradas**, todas `real` viradas
+#: `inventada` — o número existia na base e não era encontrado.
+_RX_CNJ_FLEX = re.compile(
+    r"(\d{1,7})[-\s]*(\d{2})[.\s]*(\d{4})[.\s]*(\d)[.\s]*(\d{2})[.\s]*(\d{4})"
+)
+
+#: Letra que o OCR troca por dígito. Vista no goldenset de nível 2:
+#: `21737l8`, `1.528.4S5`, `1.45g.779`, `170076O`.
+_LETRA_POR_DIGITO = {
+    "l": "1", "I": "1", "i": "1", "|": "1",
+    "O": "0", "o": "0", "D": "0",
+    "S": "5", "s": "5",
+    "g": "9", "q": "9",
+    "B": "8", "b": "6",
+    "Z": "2", "z": "2",
+}
+
+
+def _consertar_ocr_em_numero(texto: str) -> str:
+    """Troca letra por dígito **só quando ela está cercada de dígitos**.
+
+    A restrição é o que impede de destruir o nome da classe: em
+    `AgInt no RESP 21737l8`, o `l` do meio do número vira `1` e o `I` de
+    `AgInt` fica onde está. Sem ela, `RESP` viraria `RE5P`.
+    """
+    saida = list(texto)
+    for i, c in enumerate(saida):
+        if c not in _LETRA_POR_DIGITO:
+            continue
+        antes = texto[i - 1] if i else ""
+        depois = texto[i + 1] if i + 1 < len(texto) else ""
+        if antes.isdigit() or depois.isdigit():
+            saida[i] = _LETRA_POR_DIGITO[c]
+    return "".join(saida)
+
+
+def chave_cnj(texto: str) -> str | None:
+    """CNJ em 20 dígitos, com a parte sequencial preenchida com zeros."""
+    m = _RX_CNJ_FLEX.search(texto or "")
+    if not m:
+        return None
+    seq, dv, ano, jus, trib, org = m.groups()
+    return f"{int(seq):07d}{dv}{ano}{jus}{trib}{org}"
+
+
+def chaves_de_numero(texto: str) -> set[str]:
+    """Todas as formas em que este número pode ser procurado no índice.
+
+    Devolver várias chaves é deliberado: uma chave a mais custa, no pior caso,
+    um candidato extra (que vira `incompleta`); uma chave a menos custa um
+    `real` perdido, que é o erro mais caro depois de τ.
+    """
+    variantes = [v for v in (texto, _consertar_ocr_em_numero(texto or "")) if v]
+
+    # O CNJ, quando existe, e a forma mais especifica que ha: 20 digitos com
+    # tribunal e orgao embutidos. Buscar tambem pela forma crua ao lado dele
+    # so acrescenta candidato de numero curto que colide por acaso -- medido:
+    # criou 4 `numero:ambiguo` que eram `real`, ou seja, a tolerancia a mais
+    # custou exatamente o que a tolerancia a menos tinha custado.
+    cnjs = {c for v in variantes if (c := chave_cnj(v))}
+    if cnjs:
+        return cnjs
+
+    chaves: set[str] = set()
+    for v in variantes:
+        d = digitos(v)
+        if len(d) >= 4:
+            chaves.add(d)
+    return chaves
+
+
 @dataclass
 class Registro:
     documento_id: str
@@ -123,6 +198,12 @@ def _numeros_do_cabecalho(cabecalho: str) -> set[str]:
         d = digitos(m.group(0))
         if len(d) == DIGITOS_CNJ:
             achados.add(d)
+    # A mesma forma preenchida com zeros que a citação vai usar. O cabeçalho
+    # também escreve sequencial curto (`RECLAMAÇÃO 76.532`, `RR-1835-06...`),
+    # então as duas pontas precisam normalizar igual — normalizar só de um
+    # lado é o mesmo que não normalizar.
+    for m in _RX_CNJ_FLEX.finditer(cabecalho):
+        achados.add(chave_cnj(m.group(0)))
     for m in _RX_CURTO.finditer(cabecalho):
         achados.add(digitos(m.group(0)))
     for m in _RX_CURTO_CRU.finditer(cabecalho):
@@ -130,7 +211,7 @@ def _numeros_do_cabecalho(cabecalho: str) -> set[str]:
         # Ano isolado (1988..2030) não é número de processo.
         if not (len(d) == 4 and 1900 <= int(d) <= 2030):
             achados.add(d)
-    return {d for d in achados if len(d) >= 4}
+    return {d for d in achados if d and len(d) >= 4}
 
 
 class IndiceCanonico:

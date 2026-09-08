@@ -61,12 +61,21 @@ CLASSES = [
     "Mandado de Segurança", "Reclamação", "Apelação Criminal", "Apelação",
     "Embargos de Declaração", "Embargos Infringentes", "Agravo Regimental",
     "Agravo Interno", "Recurso de Revista", "Correição Parcial",
-    "AgR-REspe", "AgR-RESPE", "REspe", "RESPE", "AREsp", "AgInt", "AgRg",
-    "EDcl", "RHC", "REsp", "RExt", "RMS", "RSE", "APL", "Rcl", "RCL",
-    "ARR", "RR", "ED", "EI", "HC", "MS", "RE", "AI", "AG", "CP",
+    "AgR-REspe", "AgR-RESPE", "REspe", "RESPE", "AREsp", "AgREsp", "AgInt",
+    "AgRg", "AgARR", "EDcl", "RHC", "REsp", "RExt", "RMS", "RSE", "APL",
+    "Rcl", "RCL", "ARR", "RR", "ED", "EI", "HC", "MS", "RE", "AI", "AG",
+    "CP", "AR",
 ]
-#: Abreviações com ponto que aparecem no nível 2: `Rec. Esp.`, `R. Esp.`
-_ABREV_RUIDO = r"(?:Rec\.?\s*Esp\.?|R\.\s*Esp\.?|Ag\.?\s*Reg\.?|Emb\.?\s*Decl\.?)"
+#: Abreviações com ponto que aparecem no nível 2. Cada uma custou uma citação
+#: perdida no goldenset: `Ag. Int. No 7001184-…`, `AgRg no H.C. N° 891369`,
+#: `Recl. n° 6G.838/BA`, `RE. n° 3.647.129-RS`, `R.Esp. n° 1.45g.779-MA`.
+#: O ponto no meio da sigla não é ruído acidental — é a grafia forense normal,
+#: e ignorá-la deixava fora justamente os documentos mais antigos.
+_ABREV_RUIDO = (
+    r"(?:Rec\.?\s*Esp\.?|R\.?\s*Esp\.?|Ag\.?\s*Reg\.?|Emb\.?\s*Decl\.?"
+    r"|Ag\.?\s*Int\.?|H\.?\s*C\.?|Recl\.?|RE\.|AgREsp|R\.?\s*O\.?"
+    r"|Ag\.?\s*Rg\.?|Emb\.?\s*Div\.?)"
+)
 
 def _flexivel(nome: str) -> str:
     """Nome de classe tolerante a quebra de linha e a perda de acento.
@@ -101,7 +110,14 @@ _ALT_CLASSES = "|".join(sorted((_flexivel(c) for c in CLASSES),
 #: 7357951-18.2020.7.00.0000/RJ` saía como `APL 7357`. E span truncado não é só
 #: um erro — é dois: perde a citação por IoU < 0,5 (recall) e ainda entrega um
 #: falso positivo no lugar dela. Foi a causa de 20 dos 26 spans perdidos.
-_NUM = r"\d[\d.\-\/\s]{2,40}\d"
+#: As letras entram porque o OCR do nível 2 as produz DENTRO do número:
+#: `21737l8`, `1.528.4S5`, `1.45g.779`, `170076O`. Sem elas o padrão
+#: parava na letra e entregava `RESP 21737` — span truncado, que perde a
+#: citação por IoU e ainda gera um falso positivo no lugar dela.
+#: A primeira e a última posição continuam exigindo dígito ou letra
+#: confundível, nunca pontuação, para o span não vazar para a oração.
+_OCR_DIG = r"lIiOoSsgqBbZz"
+_NUM = rf"[\d{_OCR_DIG}][\d{_OCR_DIG}.\-\/\s]{{2,40}}[\d{_OCR_DIG}]"
 
 #: Citação com classe explícita.
 RX_COM_CLASSE = re.compile(
@@ -122,8 +138,22 @@ RX_CNJ = re.compile(
 
 #: Súmula, com a confusão de OCR `5`↔`S` já embutida.
 RX_SUMULA = re.compile(
-    r"\b[S5][uú]mula\s*(?:Vinculante\s*)?(?:n?[º°o]?\.?\s*)?\d{1,4}"
+    # `Súm. 166 do TSE` e `5úmula 211 do STJ` estão no goldenset de nível 2:
+    # a forma abreviada e o `S` virado `5` pelo OCR. Exigir a palavra inteira
+    # e bem grafada perdia as duas.
+    r"\b(?:[S5][uú5]mula|S[uú5]m\.|Sum\.)\s*(?:Vinculante\s*)?"
+    r"(?:n?[º°o]?\.?\s*)?\d{1,4}"
     r"(?:\s*d[oe]\s*(?:STF|STJ|TST|TSE|STM))?",
+    re.IGNORECASE)
+
+#: Tema de repercussão geral / repetitivo. Endereça o precedente tão bem
+#: quanto um número de processo, e não havia padrão nenhum para ele — as
+#: ocorrências do goldenset (`Temá 2.680 da repercussão geral`) eram perdidas
+#: inteiras. O `[aá]` final é ruído de OCR, não concordância.
+RX_TEMA = re.compile(
+    r"\bTem[aá]s?\s*(?:n?[º°o]?\.?\s*)?\d{1,3}(?:\.\d{3})*"
+    r"(?:\s*d[ae]\s*repercuss[ãa]o\s*geral)?"
+    r"(?:\s*/\s*(?:STF|STJ|TST|TSE|STM))?",
     re.IGNORECASE)
 
 #: Artigo de lei, com o nome da lei quando vier logo depois.
@@ -136,7 +166,10 @@ RX_ARTIGO = re.compile(
     # letra solta fazia o padrão engolir o "d" de ", da Constituição" e cortar
     # o span em `art. 93, IX, d`, perdendo a citação por IoU.
     r"(?:\s*,\s*(?:al[ií]nea\s*)?(?:['‘’\"][a-z]['’\"]|\(?[a-z]\)))?"
-    r"(?:\s*,?\s*d[aeo]s?\s+[^,;.\n]{2,60})?",
+    # O nome da lei atravessa a quebra de linha: `art 312 do Código\nde
+    # Processo Penal` era cortado em `art 312 do Código`, o que perdia a
+    # citação por IoU e ainda entregava um `real` no lugar errado.
+    r"(?:\s*,?\s*d[aeo]s?\s+[^,;.]{2,60})?",
     re.IGNORECASE)
 
 #: As formas genéricas — sem número, portanto nunca `real`.
@@ -197,8 +230,19 @@ def _mesclar(spans: list[Span]) -> list[Span]:
     return sorted(aceitos, key=lambda s: s.inicio)
 
 
+#: Espaços que não são o espaço normal. ` ` (não-separável) aparece no
+#: goldenset em `RESP 21737l8`, `n° 3.647.129-RS` e `N° 66 152 (PR)`,
+#: e como nenhum padrão de número o previa, a citação inteira era perdida.
+#: A troca é **1:1 em caracteres**, então todo offset continua válido no texto
+#: original — e é por isso que `trecho` continua sendo fatiado do original.
+_ESPACOS_ESTRANHOS = str.maketrans({" ": " ", " ": " ", " ": " ",
+                                    " ": " ", "﻿": " "})
+
+
 def extrair(texto: str) -> list[Span]:
     """Todos os spans de citação do documento, sem sobreposição."""
+    original = texto
+    texto = texto.translate(_ESPACOS_ESTRANHOS)
     achados: list[Span] = []
 
     def juntar(m: re.Match, familia: str) -> None:
@@ -210,12 +254,17 @@ def extrair(texto: str) -> list[Span]:
             i += 1
         if f - i < 3:
             return
-        achados.append(Span(i, f, texto[i:f], familia))
+        # `trecho` sai do texto ORIGINAL: o validador do desafio confere
+        # `texto[inicio:fim] == trecho`, e entregar a versão normalizada
+        # reprovaria a submissão inteira por um espaço.
+        achados.append(Span(i, f, original[i:f], familia))
 
     for m in RX_GENERICA.finditer(texto):
         juntar(m, "generica")
     for m in RX_SUMULA.finditer(texto):
         juntar(m, "normativa")
+    for m in RX_TEMA.finditer(texto):
+        juntar(m, "identificada")
     for m in RX_ARTIGO.finditer(texto):
         juntar(m, "normativa")
     for m in RX_TST.finditer(texto):
