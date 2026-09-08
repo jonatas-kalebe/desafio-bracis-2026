@@ -45,6 +45,8 @@ sys.path.insert(0, str(AQUI))
 sys.path.insert(0, str(AQUI.parents[1]))
 
 from gabarito import carregar, documentos, texto_do_documento  # noqa: E402
+from alinhar import aplicar  # noqa: E402
+from particao import documentos_da_parte  # noqa: E402
 
 
 def iou(a: tuple[int, int], b: tuple[int, int]) -> float:
@@ -93,7 +95,16 @@ def prever(caminho: Path, lote: int = 8, max_len: int = 512) -> dict[str, list]:
     return {p.packet_id: prev for p, (_, _, prev) in zip(packets, pares)}
 
 
-def medir(previsoes: dict[str, list]) -> dict:
+def medir(previsoes: dict[str, list], *, passos: list[str] | None = None,
+          parte: str = "tudo") -> dict:
+    """`passos` alinha a decodificacao; `parte` restringe a metade AJUSTE."""
+    passos = passos or []
+    so_estes = documentos_da_parte(parte)
+    aceitos_juris = set(ACEITOS["jurisprudencia"])
+    if "origem" in passos:
+        # Pergunta diferente, nao conserto: ver alinhar.__doc__.
+        aceitos_juris.add("SOURCE_CASE")
+    aceita = {"jurisprudencia": aceitos_juris, "lei": ACEITOS["lei"]}
     cits = carregar()
     por_doc: dict[str, list] = collections.defaultdict(list)
     for c in cits:
@@ -102,18 +113,25 @@ def medir(previsoes: dict[str, list]) -> dict:
     achou: collections.Counter = collections.Counter()
     total: collections.Counter = collections.Counter()
     perdidos: list[str] = []
+    frouxo: collections.Counter = collections.Counter()
+    contidos: collections.Counter = collections.Counter()
+    ious_perdidos: list[float] = []
     extras = 0
     usados_por_doc: dict[str, set] = {}
 
     for doc in documentos():
+        if so_estes is not None and doc not in so_estes:
+            continue
         preds = previsoes.get(doc, [])
+        if passos:
+            preds = aplicar(preds, texto_do_documento(doc), passos)
         usados: set[int] = set()
         for c in por_doc[doc]:
             chave = f"{c.tipo}/{c.classificacao}"
             total[chave] += 1
             total[c.tipo] += 1
             total["TOTAL"] += 1
-            aceitos = ACEITOS.get(c.tipo, set())
+            aceitos = aceita.get(c.tipo, set())
             melhor, melhor_v = None, 0.0
             for k, s in enumerate(preds):
                 if k in usados or s.rotulo not in aceitos:
@@ -122,6 +140,27 @@ def medir(previsoes: dict[str, list]) -> dict:
                 if v >= 0.5 and v > melhor_v:
                     melhor, melhor_v = k, v
             if melhor is None:
+                # REFUTACAO: o span perdido foi *nao detectado*, ou foi
+                # detectado com fronteira diferente? Nosso tagger marca so o
+                # numero; o gabarito do BRACIS marca a citacao inteira
+                # ("Recurso em Habeas Corpus n 57.763/PR"). Com IoU >= 0,5
+                # isso reprova uma deteccao correta. Aqui se mede quanto do
+                # buraco e convencao de fronteira e quanto e cegueira.
+                sobrepoe = max(
+                    (iou((c.inicio, c.fim), (s.inicio, s.fim))
+                     for s in preds if s.rotulo in aceitos),
+                    default=0.0)
+                contido = any(
+                    s.rotulo in aceitos and s.inicio >= c.inicio and s.fim <= c.fim
+                    and s.fim > s.inicio
+                    for s in preds)
+                if sobrepoe > 0.0:
+                    frouxo[chave] += 1
+                    frouxo["TOTAL"] += 1
+                    ious_perdidos.append(round(sobrepoe, 3))
+                if contido:
+                    contidos[chave] += 1
+                    contidos["TOTAL"] += 1
                 if len(perdidos) < 15:
                     perdidos.append(f"[{chave}] {c.trecho[:56]!r}")
             else:
@@ -138,7 +177,22 @@ def medir(previsoes: dict[str, list]) -> dict:
                 "taxa": round(achou[k] / total[k], 4) if total[k] else 0.0}
             for k in sorted(total)
         },
+        "parte": parte,
+        "alinhamento": passos,
+        "documentos": len(so_estes) if so_estes is not None else len(list(documentos())),
         "deteccoes_fora_do_gabarito": extras,
+        # Diagnostico, NAO metrica: quantos dos perdidos tinham alguma
+        # deteccao sobreposta. `taxa_frouxa` e o recall que sairia se
+        # qualquer sobreposicao contasse -- teto otimista, nao resultado.
+        "fronteira": {
+            "perdidos_com_sobreposicao": frouxo["TOTAL"],
+            "perdidos_com_predicao_contida": contidos["TOTAL"],
+            "taxa_estrita": round(achou["TOTAL"] / total["TOTAL"], 4) if total["TOTAL"] else 0.0,
+            "taxa_frouxa": round((achou["TOTAL"] + frouxo["TOTAL"]) / total["TOTAL"], 4)
+            if total["TOTAL"] else 0.0,
+            "ious_dos_perdidos": sorted(ious_perdidos, reverse=True)[:20],
+            "por_classe": {k: frouxo[k] for k in sorted(frouxo) if k != "TOTAL"},
+        },
         "perdidos": perdidos,
     }
 
@@ -149,6 +203,11 @@ def main() -> int:
                     help="nome da pasta em derivado/tagger/modelos, ou caminho")
     ap.add_argument("--lote", type=int, default=8)
     ap.add_argument("--max-len", type=int, default=512)
+    ap.add_argument("--parte", default="ajuste",
+                    choices=["ajuste", "lacrado", "tudo"],
+                    help="metade lacrada so se le UMA vez, no fim")
+    ap.add_argument("--alinhar", default="",
+                    help="costurar,rubrica,artigo,origem (vazio = cru)")
     args = ap.parse_args()
 
     from tagger.modelo.treinar import MODELOS
@@ -161,11 +220,14 @@ def main() -> int:
         print(f"há em {MODELOS}: {', '.join(sorted(p.name for p in MODELOS.iterdir() if p.is_dir()))}")
         return 2
 
-    r = medir(prever(caminho, args.lote, args.max_len))
+    passos = [x for x in args.alinhar.split(",") if x]
+    r = medir(prever(caminho, args.lote, args.max_len),
+              passos=passos, parte=args.parte)
     r["checkpoint"] = caminho.name
     print(json.dumps(r, ensure_ascii=False, indent=1))
 
-    destino = AQUI.parent / f"medida_transformer_{caminho.name}.json"
+    sufixo = f"_{args.parte}" + (f"_{'+'.join(passos)}" if passos else "")
+    destino = AQUI.parent / f"medida_transformer_{caminho.name}{sufixo}.json"
     destino.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 
