@@ -1,0 +1,224 @@
+"""Índice de cabeçalho da base canônica — o que separa *ser* o processo de *citá-lo*.
+
+O PROBLEMA QUE ESTE MÓDULO RESOLVE
+----------------------------------
+O FTS devolve qualquer documento que **mencione** o número, e acórdãos citam uns
+aos outros o tempo todo: buscar ``"1.276.977"`` traz seis documentos do STF e
+**nenhum deles é** o RE 1.276.977 — todos apenas o citam. Resolver citação pelo
+FTS, portanto, erra por construção.
+
+O sinal que separa os dois casos é a **posição**: no documento que É o processo,
+o número está no cabeçalho; nos que apenas citam, ele está no corpo. Em vez de
+usar um limiar de posição (frágil), aqui se faz o *parsing* do cabeçalho, que
+tem formato estável por tribunal, e se constrói um índice ``chave -> registro``
+uma vez, offline. Consultar vira busca em dicionário.
+
+A CHAVE É O NÚMERO EM DÍGITOS PUROS
+-----------------------------------
+O ruído do nível 2 varia a superfície (``1.741.784`` / ``1741784`` /
+``1.741. 784``), mas o enunciado garante que **um dígito nunca é trocado por
+outro dígito** — do contrário a identidade da citação mudaria. Logo a sequência
+de dígitos é invariante sob todo o ruído aplicado, e é ela que serve de chave.
+
+Duas famílias de número convivem:
+
+* **curto** — ``1.741.784``, ``76.532``: identificador sequencial do tribunal.
+* **CNJ** — ``7000380-08.2023.7.00.0000``: 20 dígitos, com semântica própria.
+
+As duas viram string de dígitos. O CNJ é reconhecível pelo comprimento (20).
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: Quanto do começo do documento conta como cabeçalho. Generoso: o TST enterra o
+#: número depois de uma ementa inteira, e cortar curto demais o deixaria de fora.
+JANELA_CABECALHO = 2400
+
+#: Comprimento do número CNJ em dígitos.
+DIGITOS_CNJ = 20
+
+UFS = {
+    "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS",
+    "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC",
+    "SP", "SE", "TO",
+}
+
+#: O STF escreve a UF por extenso no cabeçalho ("RIO DE JANEIRO"), e a citação
+#: usa a sigla. Sem este mapa, todo acórdão do STF ficaria sem UF no índice.
+UF_POR_EXTENSO = {
+    "ACRE": "AC", "ALAGOAS": "AL", "AMAPA": "AP", "AMAZONAS": "AM",
+    "BAHIA": "BA", "CEARA": "CE", "DISTRITO FEDERAL": "DF",
+    "ESPIRITO SANTO": "ES", "GOIAS": "GO", "MARANHAO": "MA",
+    "MATO GROSSO": "MT", "MATO GROSSO DO SUL": "MS", "MINAS GERAIS": "MG",
+    "PARA": "PA", "PARAIBA": "PB", "PARANA": "PR", "PERNAMBUCO": "PE",
+    "PIAUI": "PI", "RIO DE JANEIRO": "RJ", "RIO GRANDE DO NORTE": "RN",
+    "RIO GRANDE DO SUL": "RS", "RONDONIA": "RO", "RORAIMA": "RR",
+    "SANTA CATARINA": "SC", "SAO PAULO": "SP", "SERGIPE": "SE",
+    "TOCANTINS": "TO",
+}
+
+_RX_CNJ = re.compile(r"\d{7}[-\s]*\d{2}[.\s]*\d{4}[.\s]*\d[.\s]*\d{2}[.\s]*\d{4}")
+#: Número "curto" com pontuação de milhar: 1.741.784, 76.532, 310-76 não entra.
+_RX_CURTO = re.compile(r"\b\d{1,3}(?:\.\d{3})+\b")
+#: Número curto sem pontuação, com pelo menos 4 dígitos (evita "art. 5").
+_RX_CURTO_CRU = re.compile(r"\b\d{4,9}\b")
+
+
+def sem_acento(texto: str) -> str:
+    return "".join(
+        c for c in unicodedata.normalize("NFD", texto)
+        if unicodedata.category(c) != "Mn"
+    )
+
+
+def digitos(texto: str) -> str:
+    """Só os dígitos. É a forma invariante sob todo o ruído do nível 2."""
+    return re.sub(r"\D", "", texto or "")
+
+
+@dataclass
+class Registro:
+    documento_id: str
+    id_canonico: int
+    tribunal: str | None
+    ano: int | None
+    relator: str | None
+    natureza: str
+    tipo: str
+    #: Números encontrados no CABEÇALHO, em dígitos puros. É a chave de junção.
+    numeros: set[str] = field(default_factory=set)
+    uf: str | None = None
+    cabecalho: str = ""
+
+
+def _uf_do_cabecalho(cabecalho: str) -> str | None:
+    """UF do cabeçalho, aceitando sigla (``- PR``, ``/DF``) e nome por extenso."""
+    plano = sem_acento(cabecalho).upper()
+    m = re.search(r"[-/]\s*([A-Z]{2})\b", plano)
+    if m and m.group(1) in UFS:
+        return m.group(1)
+    # STF: nome do estado por extenso, logo após o número.
+    for nome, sigla in sorted(UF_POR_EXTENSO.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(nome)}\b", plano):
+            return sigla
+    return None
+
+
+def _numeros_do_cabecalho(cabecalho: str) -> set[str]:
+    """Números do cabeçalho, em dígitos puros.
+
+    Colhe as três formas e deixa a desambiguação para o resolvedor: um número a
+    mais no índice custa um candidato extra (que vira `incompleta`), enquanto um
+    número a menos custa um `real` perdido — e o segundo erro é mais caro.
+    """
+    achados: set[str] = set()
+    for m in _RX_CNJ.finditer(cabecalho):
+        d = digitos(m.group(0))
+        if len(d) == DIGITOS_CNJ:
+            achados.add(d)
+    for m in _RX_CURTO.finditer(cabecalho):
+        achados.add(digitos(m.group(0)))
+    for m in _RX_CURTO_CRU.finditer(cabecalho):
+        d = m.group(0)
+        # Ano isolado (1988..2030) não é número de processo.
+        if not (len(d) == 4 and 1900 <= int(d) <= 2030):
+            achados.add(d)
+    return {d for d in achados if len(d) >= 4}
+
+
+class IndiceCanonico:
+    """Índice em memória da base congelada de 1.016 registros."""
+
+    def __init__(self, caminho_db: str | Path):
+        self.caminho = Path(caminho_db)
+        self.registros: dict[str, Registro] = {}
+        self.por_numero: dict[str, list[Registro]] = defaultdict(list)
+        self.normativos: list[Registro] = []
+
+    def construir(self) -> "IndiceCanonico":
+        con = sqlite3.connect(str(self.caminho))
+        con.row_factory = sqlite3.Row
+        for l in con.execute(
+            "select documento_id, id, tribunal, ano, relator, natureza, tipo, texto "
+            "from documentos"
+        ):
+            cab = (l["texto"] or "")[:JANELA_CABECALHO]
+            r = Registro(
+                documento_id=l["documento_id"], id_canonico=int(l["id"]),
+                tribunal=l["tribunal"], ano=l["ano"], relator=l["relator"],
+                natureza=l["natureza"], tipo=l["tipo"], cabecalho=cab,
+            )
+            if r.natureza == "acordao":
+                r.numeros = _numeros_do_cabecalho(cab)
+                r.uf = _uf_do_cabecalho(cab)
+                for d in r.numeros:
+                    self.por_numero[d].append(r)
+            else:
+                # Súmulas e dispositivos são o ALVO da resolução, não texto que
+                # cita. São 18: cabem em memória e casam por texto normalizado.
+                self.normativos.append(r)
+            self.registros[r.documento_id] = r
+        con.close()
+        return self
+
+    # -- consulta ----------------------------------------------------------
+
+    def candidatos(self, numero_digitos: str, *, tribunal: str | None = None,
+                   uf: str | None = None) -> list[Registro]:
+        """Registros cujo CABEÇALHO traz este número, filtrados por tribunal/UF."""
+        saida = list(self.por_numero.get(numero_digitos, ()))
+        if tribunal:
+            saida = [r for r in saida if r.tribunal == tribunal] or saida
+        if uf:
+            estreito = [r for r in saida if r.uf == uf]
+            if estreito:
+                saida = estreito
+        # Um mesmo processo pode ter mais de uma peça na base; o que importa
+        # para a cardinalidade é o id canônico distinto.
+        vistos, unicos = set(), []
+        for r in saida:
+            if r.id_canonico in vistos:
+                continue
+            vistos.add(r.id_canonico)
+            unicos.append(r)
+        return unicos
+
+    def diagnostico(self) -> dict:
+        acordaos = [r for r in self.registros.values() if r.natureza == "acordao"]
+        com_num = [r for r in acordaos if r.numeros]
+        com_uf = [r for r in acordaos if r.uf]
+        por_tribunal = defaultdict(lambda: [0, 0])
+        for r in acordaos:
+            por_tribunal[r.tribunal][0] += 1
+            if r.numeros:
+                por_tribunal[r.tribunal][1] += 1
+        ambiguos = {d: len({x.id_canonico for x in rs})
+                    for d, rs in self.por_numero.items()
+                    if len({x.id_canonico for x in rs}) > 1}
+        return {
+            "registros": len(self.registros),
+            "acordaos": len(acordaos),
+            "acordaos_com_numero": len(com_num),
+            "cobertura_numero": round(100 * len(com_num) / max(len(acordaos), 1), 1),
+            "acordaos_com_uf": len(com_uf),
+            "normativos": len(self.normativos),
+            "chaves_de_numero": len(self.por_numero),
+            "chaves_ambiguas": len(ambiguos),
+            "por_tribunal": {k: {"total": v[0], "com_numero": v[1]}
+                             for k, v in sorted(por_tribunal.items())},
+        }
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    caminho = sys.argv[1] if len(sys.argv) > 1 else "desafio1_bracis.db"
+    idx = IndiceCanonico(caminho).construir()
+    print(json.dumps(idx.diagnostico(), ensure_ascii=False, indent=2))

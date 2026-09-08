@@ -1,0 +1,233 @@
+"""Extração dos spans de citação — em codepoints Unicode, como a métrica exige.
+
+TRÊS FAMÍLIAS, E ELAS PEDEM REGRAS DIFERENTES
+---------------------------------------------
+1. **Identificada** — traz número: ``Rcl 88.178/RS``, ``AREsp nº 1.996.496/RJ``,
+   ``RR-1835-06.2010.5.15.0042``. Pode ser `real` ou `inventada`; só a base diz.
+2. **Normativa** — ``art. 373, I, do CPC``, ``Súmula Vinculante 10``.
+3. **Genérica** — ``julgado do STF proferido em 2024 pela relatoria de Dias
+   Toffoli``. Não tem número, logo **nunca** é `real`: é `incompleta` por
+   construção. É uma família pequena e muito templada, e vale 1/3 da macro-F1.
+
+O QUE NÃO É CITAÇÃO — OS DISTRATORES
+------------------------------------
+O cabeçalho traz números que parecem citação e não são: o número dos autos do
+**próprio** documento, protocolo, inscrição na OAB, ``fls. 234/567``, valor da
+causa. O enunciado é explícito: extraí-los conta como falso positivo.
+
+A distinção que exige cuidado é o CNJ: o número dos autos **no cabeçalho** é
+distrator; a referência a outro processo em formato CNJ **no corpo** é citação.
+Por isso a supressão é por *zona* (cabeçalho) e por *rótulo* (``Processo nº``,
+``OAB``, ``fls.``), nunca pelo formato do número — que é idêntico nos dois casos.
+
+TOLERÂNCIA A RUÍDO
+------------------
+O nível 2 quebra o identificador no meio (``1.741. 784``, ``5.02. 0251``,
+``nº\\n13.105``) e troca caracteres por confusão de OCR (``5úmula``). Os padrões
+aqui aceitam espaço e quebra de linha **dentro** do número, porque o span
+precisa cobrir o identificador inteiro: quem entrega meio número perde o IoU.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+#: Zona inicial onde o número dos autos do próprio documento costuma estar.
+#: Medido nos 26 documentos: o cabeçalho é um bloco curto antes da primeira
+#: linha em branco dupla, e nunca passa disto.
+ZONA_CABECALHO = 700
+
+#: Rótulos que marcam distrator EM QUALQUER POSIÇÃO. `Processo nº` no cabeçalho
+#: é o número dos autos; `fls.` e `OAB` são sempre distratores.
+_RX_DISTRATOR = re.compile(
+    r"(?:processo|autos|protocolo|memorial|of[ií]cio|peti[cç][aã]o|"
+    r"inscri[cç][aã]o|oab|fls?\.|folhas?|valor da causa|guia|"
+    r"c[oó]digo de barras)\s*(?:n?[º°o]?\.?)?\s*$",
+    re.IGNORECASE)
+
+#: Classes processuais como aparecem nas citações. Ordem por comprimento no uso.
+CLASSES = [
+    "AgRg no AgRg", "EDcl nos EDcl", "EDcl no AgInt", "AgInt no AREsp",
+    "AgRg no AREsp", "AgRg no REsp", "EDcl no AgRg", "EDcl no REsp",
+    "Embargos de Declaração no Recurso em Mandado de Segurança",
+    "Agravo Regimental no Agravo de Instrumento",
+    "Suspensão de Liminar e de Sentença", "Agravo de Instrumento",
+    "Recurso em Mandado de Segurança", "Suspensão de Liminar",
+    "Recurso em Habeas Corpus", "Recurso Especial Eleitoral",
+    "Agravo em Recurso Especial", "Recurso Extraordinário",
+    "Habeas Corpus", "Recurso Especial", "Recurso Ordinário",
+    "Mandado de Segurança", "Reclamação", "Apelação Criminal", "Apelação",
+    "Embargos de Declaração", "Embargos Infringentes", "Agravo Regimental",
+    "Agravo Interno", "Recurso de Revista", "Correição Parcial",
+    "AgR-REspe", "AgR-RESPE", "REspe", "RESPE", "AREsp", "AgInt", "AgRg",
+    "EDcl", "RHC", "REsp", "RExt", "RMS", "RSE", "APL", "Rcl", "RCL",
+    "ARR", "RR", "ED", "EI", "HC", "MS", "RE", "AI", "AG", "CP",
+]
+#: Abreviações com ponto que aparecem no nível 2: `Rec. Esp.`, `R. Esp.`
+_ABREV_RUIDO = r"(?:Rec\.?\s*Esp\.?|R\.\s*Esp\.?|Ag\.?\s*Reg\.?|Emb\.?\s*Decl\.?)"
+
+def _flexivel(nome: str) -> str:
+    """Nome de classe tolerante a quebra de linha e a perda de acento.
+
+    ``re.escape`` deixaria o espaço literal, e aí ``AgInt no Recurso\\nEspecial``
+    não casaria — o nível 2 quebra a linha no meio do nome da classe. Cada
+    espaço vira ``\\s+``. As vogais aceitam as duas formas porque o ruído de OCR
+    também come acento.
+    """
+    fora = {" ": r"\s+"}
+    grupos = {"a": "[aAáÁãÃâÂ]", "e": "[eEéÉêÊ]", "i": "[iIíÍ]",
+              "o": "[oOóÓõÕôÔ]", "u": "[uUúÚ]", "c": "[cCçÇ]"}
+    saida = []
+    for ch in nome:
+        if ch in fora:
+            saida.append(fora[ch])
+        elif ch.lower() in grupos:
+            saida.append(grupos[ch.lower()])
+        else:
+            saida.append(re.escape(ch))
+    return "".join(saida)
+
+
+_ALT_CLASSES = "|".join(sorted((_flexivel(c) for c in CLASSES),
+                               key=len, reverse=True))
+
+#: Número tolerante a ruído: dígitos com pontuação, espaço ou quebra de linha
+#: no meio — é o que casa `1.741. 784` e `5.02.\n0251`.
+#:
+#: GULOSO de propósito. Com o quantificador preguiçoso (`{2,40}?`) o padrão
+#: parava no menor casamento e TRUNCAVA o identificador: `APL
+#: 7357951-18.2020.7.00.0000/RJ` saía como `APL 7357`. E span truncado não é só
+#: um erro — é dois: perde a citação por IoU < 0,5 (recall) e ainda entrega um
+#: falso positivo no lugar dela. Foi a causa de 20 dos 26 spans perdidos.
+_NUM = r"\d[\d.\-\/\s]{2,40}\d"
+
+#: Citação com classe explícita.
+RX_COM_CLASSE = re.compile(
+    rf"\b(?:{_ALT_CLASSES}|{_ABREV_RUIDO})"
+    rf"(?:\s*(?:no|na|nos|nas|em|do|da)\s+(?:{_ALT_CLASSES}|{_ABREV_RUIDO}))*"
+    rf"[\s\-]*(?:n?[º°oO]?\.?\s*)?({_NUM})"
+    rf"(?:\s*[-/(]\s*([A-Z]{{2}})\s*\)?)?",
+    re.IGNORECASE)
+
+#: Identificador do TST, que vem colado: `TST-ED-E-ED-RR-41200-79.2011.5.21.0005`
+RX_TST = re.compile(
+    r"\bTST[\s\-][A-Za-z\-]{1,24}[\s\-]\d[\d.\-\s]{6,40}\d", re.IGNORECASE)
+
+#: CNJ solto, sem classe antes.
+RX_CNJ = re.compile(
+    r"\b\d{3,7}[-\s]*\d{2}[.\s]*\d{4}[-\s.]*\d[.\s]*\d{2}[.\s]*\d{3,4}"
+    r"(?:\s*[-/]\s*[A-Z]{2})?")
+
+#: Súmula, com a confusão de OCR `5`↔`S` já embutida.
+RX_SUMULA = re.compile(
+    r"\b[S5][uú]mula\s*(?:Vinculante\s*)?(?:n?[º°o]?\.?\s*)?\d{1,4}"
+    r"(?:\s*d[oe]\s*(?:STF|STJ|TST|TSE|STM))?",
+    re.IGNORECASE)
+
+#: Artigo de lei, com o nome da lei quando vier logo depois.
+RX_ARTIGO = re.compile(
+    r"\bart(?:igo)?s?\.?\s*\d{1,3}(?:\.\d{3})*(?:\s*[º°o])?"
+    # `§ 1º-A` mora entre o artigo e a lei: `art. 896, § 1º-A, da CLT`
+    r"(?:\s*,?\s*§+\s*\d{1,3}\s*[º°o]?(?:\s*-\s*[A-Z])?)?"
+    r"(?:\s*,\s*(?:inciso\s*)?[IVXLC]+)?"
+    # Alínea SEMPRE com delimitador explícito — aspas ou parêntese. Aceitar a
+    # letra solta fazia o padrão engolir o "d" de ", da Constituição" e cortar
+    # o span em `art. 93, IX, d`, perdendo a citação por IoU.
+    r"(?:\s*,\s*(?:al[ií]nea\s*)?(?:['‘’\"][a-z]['’\"]|\(?[a-z]\)))?"
+    r"(?:\s*,?\s*d[aeo]s?\s+[^,;.\n]{2,60})?",
+    re.IGNORECASE)
+
+#: As formas genéricas — sem número, portanto nunca `real`.
+RX_GENERICA = re.compile(
+    r"(?:"
+    r"(?:julgado|precedente|ac[óo]rd[ãa]o|decis[ãa]o|entendimento)\s+"
+    r"(?:d[oa]\s+)?(?:STF|STJ|TST|TSE|STM)[^.;]{0,90}?"
+    r"(?:relatoria|Rel\.?\s*Min\.?|relator)[^.;]{0,60}"
+    r"|"
+    r"(?:" + _ALT_CLASSES + r")\s+(?:d[oa]\s+(?:STF|STJ|TST|TSE|STM)\s*,?\s*)?"
+    r"de\s+\d{4}\s*,\s*(?:Rel\.?\s*Min\.?|relatoria)[^.;]{0,60}"
+    r"|"
+    r"artigo\s+correspondente\s+d[oa]\s+[^,;.\n]{3,60}"
+    r"|"
+    r"(?:jurisprud[êe]ncia|entendimento)\s+(?:pac[íi]fic[ao]|consolidad[ao])"
+    r"[^.;]{0,50}"
+    r")",
+    re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Span:
+    inicio: int
+    fim: int
+    trecho: str
+    familia: str  # identificada | normativa | generica
+
+
+def _sem_acento(t: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", t)
+                   if unicodedata.category(c) != "Mn")
+
+
+def _e_distrator(texto: str, inicio: int) -> bool:
+    """O que vem ANTES do número marca distrator?
+
+    Olhar para trás é o único jeito honesto: o formato do número é idêntico no
+    número dos autos e na citação a outro processo. O que difere é o rótulo.
+    """
+    antes = _sem_acento(texto[max(0, inicio - 40):inicio])
+    return bool(_RX_DISTRATOR.search(antes))
+
+
+def _mesclar(spans: list[Span]) -> list[Span]:
+    """Resolve sobreposição preferindo o span MAIS LONGO.
+
+    A métrica casa por IoU >= 0,5 e recusa predições que se sobreponham entre
+    si, então entregar duas versões do mesmo identificador é erro garantido. O
+    mais longo vence porque costuma ser o que inclui classe e UF — e é o que o
+    gabarito anota.
+    """
+    ordenados = sorted(spans, key=lambda s: (-(s.fim - s.inicio), s.inicio))
+    aceitos: list[Span] = []
+    for s in ordenados:
+        if any(not (s.fim <= a.inicio or s.inicio >= a.fim) for a in aceitos):
+            continue
+        aceitos.append(s)
+    return sorted(aceitos, key=lambda s: s.inicio)
+
+
+def extrair(texto: str) -> list[Span]:
+    """Todos os spans de citação do documento, sem sobreposição."""
+    achados: list[Span] = []
+
+    def juntar(m: re.Match, familia: str) -> None:
+        i, f = m.start(), m.end()
+        # apara pontuação e espaço nas bordas: o gabarito não os inclui
+        while f > i and texto[f - 1] in " \t\n.,;:-":
+            f -= 1
+        while i < f and texto[i] in " \t\n":
+            i += 1
+        if f - i < 3:
+            return
+        achados.append(Span(i, f, texto[i:f], familia))
+
+    for m in RX_GENERICA.finditer(texto):
+        juntar(m, "generica")
+    for m in RX_SUMULA.finditer(texto):
+        juntar(m, "normativa")
+    for m in RX_ARTIGO.finditer(texto):
+        juntar(m, "normativa")
+    for m in RX_TST.finditer(texto):
+        if not _e_distrator(texto, m.start()):
+            juntar(m, "identificada")
+    for m in RX_COM_CLASSE.finditer(texto):
+        if not _e_distrator(texto, m.start()):
+            juntar(m, "identificada")
+    for m in RX_CNJ.finditer(texto):
+        # CNJ no cabeçalho é o número dos autos do próprio documento.
+        if m.start() < ZONA_CABECALHO or _e_distrator(texto, m.start()):
+            continue
+        juntar(m, "identificada")
+
+    return _mesclar(achados)

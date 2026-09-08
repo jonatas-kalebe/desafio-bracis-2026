@@ -1,0 +1,28 @@
+{
+  "origem": "Desafio BRACIS 2026 - JusBrasil (desafio-bracis@jusbrasil.com.br)",
+  "politica": "insumo de terceiro: usado, nao redistribuido (ver .gitignore)",
+  "documentos_txt": 26,
+  "arquivos": {
+    "desafio1_bracis.db": {
+      "sha256": "d759681be82ee00f383b49a5c76c42dd475564e042272e00730252468dcb6e71",
+      "bytes": 93298688
+    },
+    "goldenset.csv": {
+      "sha256": "3e28218c9e92974e006db520762113a96aab158320e97a1b584f5bc83263c8d1",
+      "bytes": 17686
+    },
+    "json_to_submission.py": {
+      "sha256": "c6ec4963e884c7fc19939816d7398e512cc8f7d60af472fb1a3bd723f1fee05c",
+      "bytes": 1991
+    },
+    "kaggle_metric.py": {
+      "sha256": "3c4d30e70971144afbd0ae73c6d4ac887faf0f5926de986170de32f72544fc3f",
+      "bytes": 16785
+    },
+    "sample_submission.csv": {
+      "sha256": "8bfd8933cd84f7af01aabeb9b9f5befabd8fa8c4f885149a076e46c17b51d14f",
+      "bytes": 387
+    }
+  },
+  "txt_sha256_do_conjunto": "231dc6e48eb2c4dc2a601958463c9c4ea055469139b771751655248b416d2566"
+}
