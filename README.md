@@ -156,3 +156,11 @@ D-01, D-17, D-20, D-21, D-22, D-25, D-27, D-28, D-29, D-30, D-32.
 - `avaliar_transformer.py` não está sob congelamento (ver o comentário em
   `abrir_lacrado.py`) e mudou depois do commit congelado (D-27, decodificador
   `desduplica`); o lacre não depende dele.
+
+## 8. Onde vive
+
+- Repositório próprio:  (branch ), com a
+  história do desafio reconstruída a partir da pasta  do TCC.
+- Dentro do TCC (): a pasta .
+  Para republicar depois de mudar algo aqui: bracis-standalone já tem a árvore atual de bracis/ (f3ec51e); nada a publicar. na raiz do TCC
+  (acrescenta um commit ao branch  com a árvore atual e empurra para ).
