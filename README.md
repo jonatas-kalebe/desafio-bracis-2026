@@ -159,8 +159,8 @@ D-01, D-17, D-20, D-21, D-22, D-25, D-27, D-28, D-29, D-30, D-32.
 
 ## 8. Onde vive
 
-- Repositório próprio:  (branch ), com a
-  história do desafio reconstruída a partir da pasta  do TCC.
-- Dentro do TCC (): a pasta .
-  Para republicar depois de mudar algo aqui: bracis-standalone já tem a árvore atual de bracis/ (f3ec51e); nada a publicar. na raiz do TCC
-  (acrescenta um commit ao branch  com a árvore atual e empurra para ).
+- Repositório próprio: `github.com/jonatas-kalebe/desafio-bracis-2026` (branch `main`), com a
+  história do desafio reconstruída a partir da pasta `dataset_brasileiro/desafio_bracis/` do TCC.
+- Dentro do TCC (`github.com/jonatas-kalebe/tcc-recuperacao-de-casos-legais`): a pasta `bracis/`.
+  Para republicar depois de mudar algo aqui: `python publicar_bracis.py --push` na raiz do TCC
+  (acrescenta um commit ao branch `bracis-standalone` com a árvore atual e empurra para `main`).
