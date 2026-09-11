@@ -238,7 +238,9 @@ def main() -> int:
     print(json.dumps(r, ensure_ascii=False, indent=1))
 
     sufixo = f"_{args.parte}" + (f"_{'+'.join(passos)}" if passos else "")
-    destino = AQUI.parent / f"medida_transformer_{caminho.name}{sufixo}.json"
+    # As medidas ficam em `medidas/` (versionadas: só números, nada do goldenset).
+    destino = AQUI.parent / "medidas" / f"medida_transformer_{caminho.name}{sufixo}.json"
+    destino.parent.mkdir(exist_ok=True)
     destino.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 

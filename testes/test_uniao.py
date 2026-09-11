@@ -239,6 +239,8 @@ def test_a_premissa_do_diagnostico_de_sumula_continua_valendo():
     from gabarito import carregar
     from particao import documentos_da_parte
 
+    if not (AQUI / "goldenset.csv").exists():
+        pytest.skip("goldenset.csv nao esta neste checkout (insumo de terceiro, fora do git)")
     docs = documentos_da_parte("ajuste")
     cits = [c for c in carregar() if c.documento_id in docs]
     sumulas = [c for c in cits if RX_SUMULA.search(c.trecho)]

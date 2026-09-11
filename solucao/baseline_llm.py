@@ -185,8 +185,7 @@ def preparar() -> Path:
 
 def _linhas_jsonl(texto: str) -> list[str]:
     """Quebra JSONL so em `\n`; `splitlines()` corrompe em silencio."""
-    return [l for l in texto.split("
-") if l.strip()]
+    return [l for l in texto.split("\n") if l.strip()]
 
 
 def _localizar(

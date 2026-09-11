@@ -1,0 +1,26 @@
+# Insumos DE TERCEIROS do desafio (JusBrasil / BRACIS 2026): usados, nunca
+# redistribuidos. O MANIFEST.json guarda os sha256, que e o que torna o
+# experimento reproduzivel sem carregar o dado alheio.
+desafio1_bracis.db
+goldenset.csv
+sample_submission.csv
+kaggle_metric.py
+json_to_submission.py
+txt/
+
+# Saidas locais (regeneraveis a partir dos insumos + solucao/).
+entregas/
+submission.csv
+baseline_llm/
+resultado_lacrado.json
+
+# Ambiente
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# O que FICA versionado, de proposito: solucao/, testes/, MANIFEST.json,
+# particao_ajuste_lacrado.json, congelamento.json (o lacre que vive so no
+# disco nao e lacre), medidas/*.json, uniao_ajuste.json,
+# ablacao_alinhamento_ajuste.json e aberturas_do_lacrado.jsonl (quando existir).
+!aberturas_do_lacrado.jsonl

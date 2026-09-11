@@ -50,7 +50,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 DESAFIO = AQUI.parent
-RAIZ = DESAFIO.parent
+RAIZ = DESAFIO.parent  # o repositorio do TCC quando o braco vive dentro dele; fora, so DESAFIO importa
 
 sys.path.insert(0, str(AQUI))
 sys.path.insert(0, str(RAIZ))
@@ -61,12 +61,20 @@ REGISTRO_DE_ABERTURA = DESAFIO / "aberturas_do_lacrado.jsonl"
 #: O que precisa estar congelado. Mudou depois do commit do congelamento?
 #: Então o que se mediria não é o que se congelou.
 SOB_CONGELAMENTO = (
-    "desafio_bracis/solucao/alinhar.py",
-    "desafio_bracis/solucao/extrair.py",
-    "desafio_bracis/solucao/classificar.py",
-    "desafio_bracis/solucao/uniao.py",
-    "desafio_bracis/solucao/particao.py",
+    "solucao/alinhar.py",
+    "solucao/extrair.py",
+    "solucao/classificar.py",
+    "solucao/uniao.py",
+    "solucao/particao.py",
 )
+
+#: Onde esses arquivos viviam no commit do congelamento (o desafio era uma
+#: pasta do TCC, `dataset_brasileiro/desafio_bracis/`; em 2026-09-11 virou o
+#: braco `bracis/` na raiz). O lacre compara CONTEUDO, nao caminho: o blob do
+#: commit congelado no caminho antigo contra o arquivo de hoje. Sem o commit no
+#: repositorio (o braco publicado sozinho), vale o bloco
+#: `reorganizacao_2026-09-11.sha256_lf` do `congelamento.json`.
+CAMINHO_NO_CONGELAMENTO = {c: "dataset_brasileiro/desafio_bracis/" + c for c in SOB_CONGELAMENTO}
 
 #: `avaliar_transformer.py` saiu desta lista de proposito. `uniao.py` monta as
 #: previsoes com `carregar_previsoes(...)`, que le o cache de inferencia, e nao
@@ -77,8 +85,49 @@ SOB_CONGELAMENTO = (
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=RAIZ, capture_output=True,
+    return subprocess.run(["git", *args], cwd=DESAFIO, capture_output=True,
                           text=True).stdout.strip()
+
+
+def _sha256_lf(dados: bytes) -> str:
+    return hashlib.sha256(dados.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _ler_jsonl(caminho: Path) -> list[dict]:
+    """Quebra só em LF (nunca `splitlines()`, que parte em U+2028/U+2029)."""
+    texto = caminho.read_text(encoding="utf-8")
+    return [json.loads(l) for l in texto.split("\n") if l.strip()]
+
+
+def _mudou_desde_o_congelamento(cong: dict, commit: str) -> list[str]:
+    """Os arquivos sob congelamento têm o MESMO conteúdo do commit congelado?
+
+    Duas vias, na ordem: (1) o blob do commit, no caminho da época, quando o
+    commit existe neste repositório; (2) os sha256 (LF) gravados no
+    `congelamento.json` na reorganização, quando o braço vive sozinho. Um
+    arquivo que não dá para verificar por nenhuma das duas é impedimento — o
+    lacre não pode depender de boa vontade.
+    """
+    faltas: list[str] = []
+    tem_commit = subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=DESAFIO,
+                                capture_output=True).returncode == 0
+    gravados = (cong.get("reorganizacao_2026-09-11") or {}).get("sha256_lf") or {}
+    for caminho in SOB_CONGELAMENTO:
+        atual = _sha256_lf((DESAFIO / caminho).read_bytes())
+        if tem_commit:
+            blob = subprocess.run(["git", "show", f"{commit}:{CAMINHO_NO_CONGELAMENTO[caminho]}"], cwd=DESAFIO,
+                                  capture_output=True)
+            if blob.returncode != 0:
+                faltas.append(f"{caminho}: sem blob em {commit[:8]} ({CAMINHO_NO_CONGELAMENTO[caminho]})")
+            elif _sha256_lf(blob.stdout) != atual:
+                faltas.append(f"{caminho} mudou depois do congelamento {commit[:8]}")
+        elif caminho in gravados:
+            if gravados[caminho] != atual:
+                faltas.append(f"{caminho} difere do sha256 gravado no congelamento")
+        else:
+            faltas.append(f"{caminho}: sem commit {commit[:8]} neste repositório e sem sha256 gravado — "
+                          f"não verificável")
+    return faltas
 
 
 def _impedimentos() -> list[str]:
@@ -103,17 +152,13 @@ def _impedimentos() -> list[str]:
                       f"um número confirmatório medido assim não é confirmatório")
 
     if commit:
-        for caminho in SOB_CONGELAMENTO:
-            mudou = _git("diff", "--name-only", commit, "--", caminho)
-            if mudou:
-                faltas.append(f"{caminho} mudou depois do congelamento {commit[:8]}")
+        faltas.extend(_mudou_desde_o_congelamento(d, commit))
 
     if REGISTRO_DE_ABERTURA.exists():
         # Leitor canônico: `splitlines()` quebra em U+2028/U+2029, e uma linha
         # partida faria o registro de aberturas mentir **para baixo** —
         # exatamente o erro que este arquivo existe para tornar impossível.
-        from tagger.dados.persistencia import ler_jsonl
-        n = len(ler_jsonl(REGISTRO_DE_ABERTURA))
+        n = len(_ler_jsonl(REGISTRO_DE_ABERTURA))
         if n:
             faltas.append(
                 f"a metade lacrada JÁ FOI ABERTA {n}x — ver "

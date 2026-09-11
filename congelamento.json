@@ -1,34 +1,52 @@
 {
  "_leia_primeiro": "Este arquivo e a condicao para abrir a metade LACRADA. `abrir_lacrado.py` exige as chaves `alinhamento`, `ensemble`, `normalizacao` e `commit`, e recusa a corrida se qualquer arquivo de SOB_CONGELAMENTO tiver mudado depois do commit registrado aqui. Gravado DEPOIS de terminar de editar `uniao.py`; a metade lacrada NAO foi aberta.",
-
  "commit": "c48301db652488426233d0aa1d069dc06847f9b7",
  "congelado_em": "2026-09-08T23:10:00+00:00",
  "congelado_por": "agent-eval (EXP-ENSEMBLE-BRACIS)",
-
  "alinhamento": {
   "modulo": "desafio_bracis/solucao/alinhar.py",
-  "passos_ligados": ["costurar", "origem", "rubrica", "artigo"],
+  "passos_ligados": [
+   "costurar",
+   "origem",
+   "rubrica",
+   "artigo"
+  ],
   "ordem": "a ordem da lista PASSOS de `uniao.py`; `origem` nao move span, e escolha de aceitacao (D-22)",
   "max_span": 160,
   "rotulos_costuraveis": [
-   "EXTERNAL_CASE", "EXTERNAL_CASE_ID", "EXTERNAL_CASE_METADATA",
-   "EXTERNAL_CASE_TOPIC", "SOURCE_CASE", "OTHER_ID"
+   "EXTERNAL_CASE",
+   "EXTERNAL_CASE_ID",
+   "EXTERNAL_CASE_METADATA",
+   "EXTERNAL_CASE_TOPIC",
+   "SOURCE_CASE",
+   "OTHER_ID"
   ],
   "rotulos_aceitos_como_jurisprudencia": [
-   "EXTERNAL_CASE", "EXTERNAL_CASE_ID", "EXTERNAL_CASE_METADATA",
-   "EXTERNAL_CASE_TOPIC", "GENERIC_JURIS", "SOURCE_CASE"
+   "EXTERNAL_CASE",
+   "EXTERNAL_CASE_ID",
+   "EXTERNAL_CASE_METADATA",
+   "EXTERNAL_CASE_TOPIC",
+   "GENERIC_JURIS",
+   "SOURCE_CASE"
   ],
-  "rotulos_aceitos_como_lei": ["LAW", "LAW_REFERENCE"],
+  "rotulos_aceitos_como_lei": [
+   "LAW",
+   "LAW_REFERENCE"
+  ],
   "por_que_source_case_entra": "D-22: o BRACIS pergunta 'isto e uma citacao?' e a resposta e sim mesmo para a citacao do proprio caso. NAO vale para mascaramento.",
   "decodificador": "desduplica",
   "por_que_esse_decodificador": "E o unico com uma probabilidade por token -- o gate de confianca nao e definivel quando o mesmo token tem quatro p(O) diferentes, e o congelamento precisa fixar UMA resposta do modelo. `concatena` foi medido em paralelo (transformer 0,6354 contra 0,5729) e da o mesmo veredito; o numero publicado antes era o dele.",
   "checkpoint": "legal-bert-ptbr__r1_v1_tamanho_de_controle",
   "por_que_esse_checkpoint": "lidera o ranking alinhado e D-24 o marca como LIMPO quanto ao lacre humano: a familia r1_v1 sorteou os 800 trechos de dev+teste, entao nenhum entrou no treino."
  },
-
  "ensemble": {
   "politicas_medidas": [
-   "RULES", "TRANSFORMER", "UNION", "INTERSECTION", "RULES+CONF", "RULES+FALLBACK"
+   "RULES",
+   "TRANSFORMER",
+   "UNION",
+   "INTERSECTION",
+   "RULES+CONF",
+   "RULES+FALLBACK"
   ],
   "politica_publicada": "RULES",
   "por_que": "Na metade AJUSTE, RULES faz F1 0,9223 e UNION 0,8000. A uniao ganha 5 citacoes de recall e paga 37 falsos positivos por elas. As 5 nao sao deteccao nova: sao cinco sumulas que as regras ja marcam com IoU = 1,0000 e que perdem o credito por taxonomia. Os SETE falsos negativos das regras tem o mesmo veredito.",
@@ -41,7 +59,6 @@
   "limiar_de_duplicata": "IoU >= 0,5 e mesmo `tipo`",
   "diagnostico_de_sumula": "NAO e politica e NAO entra na corrida confirmatoria. Troca so o `tipo` das sumulas nas regras (nenhum span criado, movido ou removido) e leva RULES a 0,9896 / 0,9794 / 0,9845. `extrair.py` e `classificar.py` nao foram tocados; se um dia forem, isto vira politica e este congelamento deixa de descrever o sistema."
  },
-
  "normalizacao": {
   "leitura_do_gabarito": "`gabarito.carregar`: `\\n` literal do CSV vira quebra de linha, e cada span e conferido contra `texto[inicio:fim]`. Nunca `unicode_escape` -- ele decodifica como latin-1 e transforma todo acento em mojibake, quebrando o casamento justamente nas citacoes acentuadas.",
   "casamento": "guloso por IoU decrescente, UM PARA UM, com o `tipo` tendo de bater",
@@ -49,7 +66,10 @@
   "por_que_um_para_um": "No regime 'existe alguma previsao que casa?', uma previsao larga e creditada por duas citacoes de ouro vizinhas: o recall sobe sem deteccao a mais e a precisao fica indefinida.",
   "desempate": "por (-iou, indice_do_ouro, indice_da_previsao) -- nunca por ordem de `set`, que muda entre execucoes",
   "cobertura_de_caractere": "intervalos sao fundidos antes de contar; sem isso um caractere coberto por duas previsoes contaria duas vezes e 'texto removido' passaria de 100%",
-  "tipos": ["jurisprudencia", "lei"],
+  "tipos": [
+   "jurisprudencia",
+   "lei"
+  ],
   "traducao_familia_para_tipo": {
    "identificada": "jurisprudencia",
    "generica": "jurisprudencia",
@@ -57,15 +77,21 @@
   },
   "precisao_e_piso_e_nao_estimativa": "O gabarito nao e exaustivo: ele anota as citacoes que plantou e nao anota o numero do proprio processo no cabecalho, nem OAB, nem `fls. 143/925`. Um detector que marca essas coisas esta certo e o gabarito o chama de falso positivo. Por isso o nome da chave e `precisao_contra_gabarito_nao_exaustivo`."
  },
-
  "particao": {
   "arquivo": "desafio_bracis/particao_ajuste_lacrado.json",
   "semente": 20260908,
   "unidade": "documento, nao citacao -- citacoes do mesmo acordao compartilham layout",
-  "ajuste": {"n_documentos": 13, "n_citacoes": 96, "sha256": "3b62d486506df0bc"},
-  "lacrado": {"n_documentos": 13, "sha256": "f4e6ba2d3962441b", "n_citacoes": "NAO MEDIDO -- contar as citacoes da metade lacrada ja seria le-la"}
+  "ajuste": {
+   "n_documentos": 13,
+   "n_citacoes": 96,
+   "sha256": "3b62d486506df0bc"
+  },
+  "lacrado": {
+   "n_documentos": 13,
+   "sha256": "f4e6ba2d3962441b",
+   "n_citacoes": "NAO MEDIDO -- contar as citacoes da metade lacrada ja seria le-la"
+  }
  },
-
  "sob_congelamento": {
   "_nota": "sha256 sobre os bytes da arvore de trabalho (LF). `abrir_lacrado.py` nao usa estes hashes -- ele usa `git diff` contra o commit acima. Estao aqui para leitura humana.",
   "desafio_bracis/solucao/alinhar.py": "5415939c951ebe81800bc17de922455a52bcba13378619776867bcc9ed786b9e",
@@ -74,24 +100,20 @@
   "desafio_bracis/solucao/avaliar_transformer.py": "d7aa1f903e9f4a231626c7b7f47fba19f0375014b9d53f2f7fdeecdc71e61c54",
   "desafio_bracis/solucao/particao.py": "73ad1b5948849a82bbcb4697863259565aa5e703ab1d2a586bc0f7a2385e6e61"
  },
-
  "entradas": {
   "desafio_bracis/goldenset.csv": "3e28218c9e92974e006db520762113a96aab158320e97a1b584f5bc83263c8d1",
   "desafio_bracis/particao_ajuste_lacrado.json": "cc73b13c94a83b85cf4f26baf622553aabb6fca31756d4910d0801bf0bd85c2d"
  },
-
  "fora_do_congelamento": {
   "desafio_bracis/solucao/erros.py": "Nao entra na corrida confirmatoria: e analise de erro na metade AJUSTE e no dev de maquina, e nao produz nenhum numero do lacrado. Mudar depois nao invalida nada.",
   "tagger/avaliacao/ensemble.py": "Mesmo motivo -- ele mede o dev de MAQUINA, nao o BRACIS."
  },
-
  "o_que_a_corrida_confirmatoria_MEDE_HOJE": {
   "aviso": "LEIA ANTES DE ABRIR. `abrir_lacrado.abrir()` chama `uniao.medir()`, que e a tabela ANTIGA de recall de uniao -- ela devolve `recall`, `exclusivos` e `spans_produzidos`, e NAO devolve precisao, F1, vazamento nem overmask. A tabela das seis politicas e `uniao.tabela()`, e ela nao esta ligada ali.",
   "consequencia": "Aberta como esta, a metade lacrada confirma o recall e a contagem de exclusivos -- que e o que sustenta a conclusao central (os 5 exclusivos do transformer) -- mas NAO confirma o F1 de 0,9223 que elege a politica RULES.",
   "quem_decide": "`abrir_lacrado.py` nao e meu; a troca de `medir` por `tabela` e uma decisao de quem o mantem, e tem que ser feita ANTES de abrir. Depois de aberta, nao ha segunda leitura.",
   "se_a_troca_for_feita": "`uniao.py` nao precisa mudar -- `tabela()` ja aceita `parte='lacrado'`. Mas o commit deste congelamento passa a nao valer, porque `abrir_lacrado.py` teria mudado; regrave a chave `commit` depois."
  },
-
  "pendencia_conhecida_no_momento_de_gravar": {
   "arquivo": "desafio_bracis/solucao/avaliar_transformer.py",
   "o_que_e": "Esta sob congelamento e estava sendo editado por outro agente enquanto este arquivo era gravado: `prever()` passou a desduplicar os spans de janelas sobrepostas (150 spans crus, 121 distintos, 29 copias exatas na metade AJUSTE).",
@@ -99,10 +121,22 @@
   "o_que_fazer": "Deixar a mudanca pousar num commit e entao REGRAVAR a chave `commit` deste arquivo. Ate la `abrir_lacrado.py` vai recusar a abertura acusando que `avaliar_transformer.py` mudou depois de c48301d -- e a recusa esta CERTA: o que seria medido nao e o que foi congelado.",
   "por_que_nao_foi_resolvido_aqui": "`avaliar_transformer.py` nao e meu. Regravar o commit por cima de uma edicao alheia em curso congelaria um arquivo no meio de uma frase."
  },
-
  "regra_0": {
   "estado": "a metade LACRADA nunca foi aberta",
   "prova_material": "o cache de inferencia `derivado/tagger/logs/cache_bracis/` so tem a pasta `..._BRACIS_ajuste`. `gerar_cache` monta os packets a partir de `documentos_da_parte(parte)`, entao nenhum tensor da metade lacrada chegou a existir.",
   "registro_de_aberturas": "desafio_bracis/aberturas_do_lacrado.jsonl -- nao existe, o que e o mesmo que zero aberturas"
+ },
+ "reorganizacao_2026-09-11": {
+  "_nota": "Bloco ADITIVO. Em 2026-09-11 o desafio saiu de dataset_brasileiro/desafio_bracis/ para bracis/ na raiz do repositorio (braco separado). Nada acima foi alterado. `abrir_lacrado.py` passou a comparar CONTEUDO: o blob do commit congelado no caminho antigo contra o arquivo atual; sem o commit (braco publicado sozinho), usa os sha256 abaixo, calculados sobre os blobs do commit congelado com quebras de linha normalizadas para LF. Os hashes de `sob_congelamento` acima foram gravados sobre a arvore de trabalho da epoca (parte com CRLF) e continuam so para leitura humana.",
+  "caminho_antigo": "dataset_brasileiro/desafio_bracis/",
+  "caminho_novo": "bracis/",
+  "sha256_lf": {
+   "solucao/alinhar.py": "2043cd874752249af1b66bde208a150b7e5ca8944b33d15df90e011845c557aa",
+   "solucao/extrair.py": "c6cb0ac1772d5dbc101fc24a70ab483ffcddfb31692999d2c332e58d2e55209e",
+   "solucao/classificar.py": "55f756eed89f550dbf4c269edf00b806b295ee03494e92f33f07277fb2c7681b",
+   "solucao/uniao.py": "2ddbcdf55fc85bc9f872f8ac92764e6963165a62468ecc4e9def63574ac8d616",
+   "solucao/particao.py": "73ad1b5948849a82bbcb4697863259565aa5e703ab1d2a586bc0f7a2385e6e61"
+  },
+  "observacao": "avaliar_transformer.py nao esta sob congelamento (ver comentario em abrir_lacrado.py) e mudou em d4711e2, depois do commit congelado."
  }
 }

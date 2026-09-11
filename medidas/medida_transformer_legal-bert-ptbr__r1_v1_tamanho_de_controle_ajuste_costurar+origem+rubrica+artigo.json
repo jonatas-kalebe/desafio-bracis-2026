@@ -1,0 +1,100 @@
+{
+ "recall": {
+  "TOTAL": {
+   "achou": 61,
+   "de": 96,
+   "taxa": 0.6354
+  },
+  "jurisprudencia": {
+   "achou": 44,
+   "de": 78,
+   "taxa": 0.5641
+  },
+  "jurisprudencia/incompleta": {
+   "achou": 1,
+   "de": 16,
+   "taxa": 0.0625
+  },
+  "jurisprudencia/inventada": {
+   "achou": 18,
+   "de": 23,
+   "taxa": 0.7826
+  },
+  "jurisprudencia/real": {
+   "achou": 25,
+   "de": 39,
+   "taxa": 0.641
+  },
+  "lei": {
+   "achou": 17,
+   "de": 18,
+   "taxa": 0.9444
+  },
+  "lei/incompleta": {
+   "achou": 0,
+   "de": 1,
+   "taxa": 0.0
+  },
+  "lei/inventada": {
+   "achou": 9,
+   "de": 9,
+   "taxa": 1.0
+  },
+  "lei/real": {
+   "achou": 8,
+   "de": 8,
+   "taxa": 1.0
+  }
+ },
+ "parte": "ajuste",
+ "alinhamento": [
+  "costurar",
+  "origem",
+  "rubrica",
+  "artigo"
+ ],
+ "documentos": 13,
+ "deteccoes_fora_do_gabarito": 42,
+ "fronteira": {
+  "perdidos_com_sobreposicao": 10,
+  "perdidos_com_predicao_contida": 10,
+  "taxa_estrita": 0.6354,
+  "taxa_frouxa": 0.7396,
+  "ious_dos_perdidos": [
+   0.49,
+   0.487,
+   0.462,
+   0.462,
+   0.44,
+   0.351,
+   0.35,
+   0.133,
+   0.115,
+   0.019
+  ],
+  "por_classe": {
+   "jurisprudencia/incompleta": 3,
+   "jurisprudencia/inventada": 1,
+   "jurisprudencia/real": 5,
+   "lei/incompleta": 1
+  }
+ },
+ "perdidos": [
+  "[jurisprudencia/incompleta] 'Agravo em Recurso Especial do STJ,\\nde 2023, Rel. Min. As'",
+  "[jurisprudencia/real] 'AgRg no AREsp 1.327.863/PR'",
+  "[lei/incompleta] 'artigo correspondente do Código de Processo Civil'",
+  "[jurisprudencia/real] 'RSE 7000082-11.2026.7.00.0000/RS'",
+  "[jurisprudencia/incompleta] 'precedente do STF de 2024, da relatoria de Cristiano\\nZan'",
+  "[jurisprudencia/incompleta] 'precedente do STF de 2026,\\nda relatoria de CRISTIANO ZAN'",
+  "[jurisprudencia/incompleta] 'reiterados\\nprecedentes do Superior Tribunal de Justiça'",
+  "[jurisprudencia/inventada] 'Reclamação nº 22.225/SP'",
+  "[jurisprudencia/incompleta] 'julgado\\ndo TSE proferido em 2016 pela relatoria de HENRI'",
+  "[jurisprudencia/inventada] 'RCL n° 33128 (GO)'",
+  "[jurisprudencia/incompleta] 'Reclamação\\ndo STF, de 2024, Rel. Min. Cármen Lúcia'",
+  "[jurisprudencia/real] 'AgRg no Rec. Esp. n.\\xa01.522.200 (SC)'",
+  "[jurisprudencia/incompleta] 'julgado do STJ proferido em 2023 pela relatoria dc Sérgi'",
+  "[jurisprudencia/incompleta] 'precedente do STF\\nde 2024, da relatoria de Cármen Lúcia'",
+  "[jurisprudencia/real] 'Processo n° TST- ED - E-ED-RR-41200-79.2011.5.21.0005'"
+ ],
+ "checkpoint": "legal-bert-ptbr__r1_v1_tamanho_de_controle"
+}

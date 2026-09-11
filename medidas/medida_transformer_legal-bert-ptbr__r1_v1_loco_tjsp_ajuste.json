@@ -1,0 +1,102 @@
+{
+ "recall": {
+  "TOTAL": {
+   "achou": 33,
+   "de": 96,
+   "taxa": 0.3438
+  },
+  "jurisprudencia": {
+   "achou": 22,
+   "de": 78,
+   "taxa": 0.2821
+  },
+  "jurisprudencia/incompleta": {
+   "achou": 0,
+   "de": 16,
+   "taxa": 0.0
+  },
+  "jurisprudencia/inventada": {
+   "achou": 14,
+   "de": 23,
+   "taxa": 0.6087
+  },
+  "jurisprudencia/real": {
+   "achou": 8,
+   "de": 39,
+   "taxa": 0.2051
+  },
+  "lei": {
+   "achou": 11,
+   "de": 18,
+   "taxa": 0.6111
+  },
+  "lei/incompleta": {
+   "achou": 0,
+   "de": 1,
+   "taxa": 0.0
+  },
+  "lei/inventada": {
+   "achou": 8,
+   "de": 9,
+   "taxa": 0.8889
+  },
+  "lei/real": {
+   "achou": 3,
+   "de": 8,
+   "taxa": 0.375
+  }
+ },
+ "parte": "ajuste",
+ "alinhamento": [],
+ "documentos": 13,
+ "deteccoes_fora_do_gabarito": 80,
+ "fronteira": {
+  "perdidos_com_sobreposicao": 15,
+  "perdidos_com_predicao_contida": 15,
+  "taxa_estrita": 0.3438,
+  "taxa_frouxa": 0.5,
+  "ious_dos_perdidos": [
+   0.49,
+   0.462,
+   0.462,
+   0.462,
+   0.435,
+   0.375,
+   0.353,
+   0.333,
+   0.286,
+   0.28,
+   0.2,
+   0.158,
+   0.158,
+   0.138,
+   0.121
+  ],
+  "por_classe": {
+   "jurisprudencia/incompleta": 3,
+   "jurisprudencia/inventada": 3,
+   "jurisprudencia/real": 4,
+   "lei/incompleta": 1,
+   "lei/inventada": 1,
+   "lei/real": 3
+  }
+ },
+ "perdidos": [
+  "[jurisprudencia/incompleta] 'Agravo em Recurso Especial do STJ,\\nde 2023, Rel. Min. As'",
+  "[jurisprudencia/real] 'AgRg no AREsp 1.327.863/PR'",
+  "[lei/real] 'art. 373, I, do CPC'",
+  "[jurisprudencia/inventada] 'APL 7357951-18.2020.7.00.0000/RJ'",
+  "[lei/incompleta] 'artigo correspondente do Código de Processo Civil'",
+  "[jurisprudencia/real] 'RSE nº 7000768-37.2025.7.00.0000/RS'",
+  "[lei/real] 'art.\\n290 do Código Penal Militar'",
+  "[jurisprudencia/real] 'RSE 7000082-11.2026.7.00.0000/RS'",
+  "[jurisprudencia/inventada] 'REsp 6.989.916/RS'",
+  "[jurisprudencia/real] 'Recurso Especial nº 1.657.496/RS'",
+  "[jurisprudencia/real] 'Recurso Especial nº 1.718.894/SP'",
+  "[jurisprudencia/real] 'AgInt no REsp nº 1.944.552/RS'",
+  "[jurisprudencia/real] 'Agravo Interno no Agravo em Recurso Especial nº 1807643/'",
+  "[jurisprudencia/incompleta] 'precedente do STF de 2024, da relatoria de Cristiano\\nZan'",
+  "[jurisprudencia/incompleta] 'precedente do STF de 2026,\\nda relatoria de CRISTIANO ZAN'"
+ ],
+ "checkpoint": "legal-bert-ptbr__r1_v1_loco_tjsp"
+}

@@ -1,0 +1,95 @@
+{
+ "recall": {
+  "TOTAL": {
+   "achou": 35,
+   "de": 96,
+   "taxa": 0.3646
+  },
+  "jurisprudencia": {
+   "achou": 20,
+   "de": 78,
+   "taxa": 0.2564
+  },
+  "jurisprudencia/incompleta": {
+   "achou": 0,
+   "de": 16,
+   "taxa": 0.0
+  },
+  "jurisprudencia/inventada": {
+   "achou": 12,
+   "de": 23,
+   "taxa": 0.5217
+  },
+  "jurisprudencia/real": {
+   "achou": 8,
+   "de": 39,
+   "taxa": 0.2051
+  },
+  "lei": {
+   "achou": 15,
+   "de": 18,
+   "taxa": 0.8333
+  },
+  "lei/incompleta": {
+   "achou": 0,
+   "de": 1,
+   "taxa": 0.0
+  },
+  "lei/inventada": {
+   "achou": 9,
+   "de": 9,
+   "taxa": 1.0
+  },
+  "lei/real": {
+   "achou": 6,
+   "de": 8,
+   "taxa": 0.75
+  }
+ },
+ "parte": "ajuste",
+ "alinhamento": [
+  "costurar",
+  "origem",
+  "rubrica",
+  "artigo"
+ ],
+ "documentos": 13,
+ "deteccoes_fora_do_gabarito": 35,
+ "fronteira": {
+  "perdidos_com_sobreposicao": 5,
+  "perdidos_com_predicao_contida": 4,
+  "taxa_estrita": 0.3646,
+  "taxa_frouxa": 0.4167,
+  "ious_dos_perdidos": [
+   0.49,
+   0.462,
+   0.303,
+   0.24,
+   0.222
+  ],
+  "por_classe": {
+   "jurisprudencia/incompleta": 1,
+   "jurisprudencia/inventada": 1,
+   "jurisprudencia/real": 2,
+   "lei/incompleta": 1
+  }
+ },
+ "perdidos": [
+  "[jurisprudencia/real] 'AREsp 1576933/SP'",
+  "[jurisprudencia/real] 'REsp nº 2020005/RJ'",
+  "[jurisprudencia/incompleta] 'Agravo em Recurso Especial do STJ,\\nde 2023, Rel. Min. As'",
+  "[jurisprudencia/inventada] 'APL 7357951-18.2020.7.00.0000/RJ'",
+  "[lei/incompleta] 'artigo correspondente do Código de Processo Civil'",
+  "[jurisprudencia/real] 'RSE 7000082-11.2026.7.00.0000/RS'",
+  "[jurisprudencia/inventada] 'REsp 6.989.916/RS'",
+  "[jurisprudencia/real] 'Recurso Especial nº 1.657.496/RS'",
+  "[jurisprudencia/real] 'Recurso Especial nº 1.718.894/SP'",
+  "[jurisprudencia/real] 'Agravo Interno no Agravo em Recurso Especial nº 1807643/'",
+  "[jurisprudencia/incompleta] 'precedente do STF de 2024, da relatoria de Cristiano\\nZan'",
+  "[jurisprudencia/incompleta] 'precedente do STF de 2026,\\nda relatoria de CRISTIANO ZAN'",
+  "[jurisprudencia/inventada] 'Reclamação nº 33.125/SP'",
+  "[jurisprudencia/incompleta] 'reiterados\\nprecedentes do Superior Tribunal de Justiça'",
+  "[jurisprudencia/inventada] 'Reclamação nº 22.225/SP'"
+ ],
+ "checkpoint": "legal-bert-ptbr__r1_v1_meta"
+}

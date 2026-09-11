@@ -1,0 +1,68 @@
+{
+ "recall": {
+  "TOTAL": {
+   "achou": 62,
+   "de": 195,
+   "taxa": 0.3179
+  },
+  "jurisprudencia": {
+   "achou": 44,
+   "de": 165,
+   "taxa": 0.2667
+  },
+  "jurisprudencia/incompleta": {
+   "achou": 2,
+   "de": 33,
+   "taxa": 0.0606
+  },
+  "jurisprudencia/inventada": {
+   "achou": 33,
+   "de": 50,
+   "taxa": 0.66
+  },
+  "jurisprudencia/real": {
+   "achou": 9,
+   "de": 82,
+   "taxa": 0.1098
+  },
+  "lei": {
+   "achou": 18,
+   "de": 30,
+   "taxa": 0.6
+  },
+  "lei/incompleta": {
+   "achou": 0,
+   "de": 2,
+   "taxa": 0.0
+  },
+  "lei/inventada": {
+   "achou": 13,
+   "de": 14,
+   "taxa": 0.9286
+  },
+  "lei/real": {
+   "achou": 5,
+   "de": 14,
+   "taxa": 0.3571
+  }
+ },
+ "deteccoes_fora_do_gabarito": 122,
+ "perdidos": [
+  "[jurisprudencia/incompleta] 'julgado do STF proferido em 2024 pela relatoria de Dias '",
+  "[jurisprudencia/inventada] 'AgInt 7557430-50.2018.7.00.0000/DF'",
+  "[jurisprudencia/incompleta] 'julgado do STM proferido em 2023\\npela relatoria de CARLO'",
+  "[jurisprudencia/real] 'APL nº\\n7000449-40.2023.7.00.0000/RS'",
+  "[jurisprudencia/incompleta] 'precedente do STM de 2023, da relatoria de Marco Antonio'",
+  "[jurisprudencia/real] 'RSE nº 7000592-58.2025.7.00.0000/DF'",
+  "[jurisprudencia/incompleta] 'precedente\\ndo STF de 2026, da relatoria de CRISTIANO ZAN'",
+  "[jurisprudencia/incompleta] 'Reclamação\\ndo STF, de 2025, Rel. Min. CRISTIANO ZANIN'",
+  "[jurisprudencia/real] 'Recurso em Habeas Corpus nº 57.763/PR'",
+  "[jurisprudencia/real] 'Agravo em Recurso Especial nº 1.708.000/SP'",
+  "[jurisprudencia/real] 'AREsp 1576933/SP'",
+  "[jurisprudencia/real] 'REsp nº 2020005/RJ'",
+  "[jurisprudencia/incompleta] 'Agravo em Recurso Especial do STJ,\\nde 2023, Rel. Min. As'",
+  "[jurisprudencia/real] 'AgRg no AREsp 1.327.863/PR'",
+  "[lei/real] 'art. 373, I, do CPC'"
+ ],
+ "checkpoint": "legal-bert-ptbr__r1_v1_loco_stj"
+}

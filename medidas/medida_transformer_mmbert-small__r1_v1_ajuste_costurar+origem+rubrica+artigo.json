@@ -1,0 +1,94 @@
+{
+ "recall": {
+  "TOTAL": {
+   "achou": 26,
+   "de": 96,
+   "taxa": 0.2708
+  },
+  "jurisprudencia": {
+   "achou": 10,
+   "de": 78,
+   "taxa": 0.1282
+  },
+  "jurisprudencia/incompleta": {
+   "achou": 0,
+   "de": 16,
+   "taxa": 0.0
+  },
+  "jurisprudencia/inventada": {
+   "achou": 7,
+   "de": 23,
+   "taxa": 0.3043
+  },
+  "jurisprudencia/real": {
+   "achou": 3,
+   "de": 39,
+   "taxa": 0.0769
+  },
+  "lei": {
+   "achou": 16,
+   "de": 18,
+   "taxa": 0.8889
+  },
+  "lei/incompleta": {
+   "achou": 0,
+   "de": 1,
+   "taxa": 0.0
+  },
+  "lei/inventada": {
+   "achou": 9,
+   "de": 9,
+   "taxa": 1.0
+  },
+  "lei/real": {
+   "achou": 7,
+   "de": 8,
+   "taxa": 0.875
+  }
+ },
+ "parte": "ajuste",
+ "alinhamento": [
+  "costurar",
+  "origem",
+  "rubrica",
+  "artigo"
+ ],
+ "documentos": 13,
+ "deteccoes_fora_do_gabarito": 41,
+ "fronteira": {
+  "perdidos_com_sobreposicao": 5,
+  "perdidos_com_predicao_contida": 5,
+  "taxa_estrita": 0.2708,
+  "taxa_frouxa": 0.3229,
+  "ious_dos_perdidos": [
+   0.49,
+   0.375,
+   0.268,
+   0.105,
+   0.053
+  ],
+  "por_classe": {
+   "jurisprudencia/inventada": 3,
+   "jurisprudencia/real": 1,
+   "lei/incompleta": 1
+  }
+ },
+ "perdidos": [
+  "[jurisprudencia/real] 'AREsp 1576933/SP'",
+  "[jurisprudencia/real] 'REsp nº 2020005/RJ'",
+  "[jurisprudencia/incompleta] 'Agravo em Recurso Especial do STJ,\\nde 2023, Rel. Min. As'",
+  "[jurisprudencia/real] 'AgRg no AREsp 1.327.863/PR'",
+  "[jurisprudencia/inventada] 'APL 7357951-18.2020.7.00.0000/RJ'",
+  "[lei/incompleta] 'artigo correspondente do Código de Processo Civil'",
+  "[jurisprudencia/real] 'APL 7000136-79.2023.7.00.0000/RS'",
+  "[jurisprudencia/real] 'RSE 7000082-11.2026.7.00.0000/RS'",
+  "[jurisprudencia/inventada] 'REsp 6.989.916/RS'",
+  "[jurisprudencia/real] 'RHC nº\\n88.033/RS'",
+  "[jurisprudencia/real] 'Recurso Especial nº 1.657.496/RS'",
+  "[jurisprudencia/real] 'Recurso Especial nº 1.718.894/SP'",
+  "[jurisprudencia/real] 'AgInt no REsp nº 1.944.552/RS'",
+  "[jurisprudencia/real] 'Agravo Interno no Agravo em Recurso Especial nº 1807643/'",
+  "[jurisprudencia/inventada] 'Rcl nº 55.930/SP'"
+ ],
+ "checkpoint": "mmbert-small__r1_v1"
+}
