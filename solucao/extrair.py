@@ -65,6 +65,24 @@ CLASSES = [
     "AgRg", "AgARR", "EDcl", "RHC", "REsp", "RExt", "RMS", "RSE", "APL",
     "Rcl", "RCL", "ARR", "RR", "ED", "EI", "HC", "MS", "RE", "AI", "AG",
     "CP", "AR",
+    # Inventário dos 996 cabeçalhos da base, 15/09/2026: estas classes existem
+    # lá e não eram detectadas de jeito nenhum — `ARE 1.508.709/DF` está na
+    # base e nem a sigla nem o nome por extenso casavam. Medido em 12 formas
+    # de citação tiradas da base: 2 detectadas antes, 11 depois.
+    "Recurso Extraordinário com Agravo", "Embargos de Divergência em Recurso Especial",
+    "Embargos de Divergência", "Conflito de Competência", "Conflito de Jurisdição",
+    "Ação Rescisória", "Ação Penal", "Ação Cautelar", "Tutela Cautelar Antecedente",
+    "Prestação de Contas", "Recurso na Representação", "Representação", "Petição",
+    "Suspensão de Segurança", "Ação de Investigação Judicial Eleitoral",
+    "Recurso em Sentido Estrito", "Agravo em Recurso Especial Eleitoral",
+    "Recurso Ordinário Eleitoral", "Apelação Cível", "Cautelar Inominada Criminal",
+    "Inquérito", "Arguição de Descumprimento de Preceito Fundamental",
+    "Ação Direta de Inconstitucionalidade", "Recurso de Revista",
+    "Agravo de Instrumento em Recurso de Revista", "Habeas Corpus Criminal",
+    "Agravo Interno Criminal", "Correição Parcial Militar",
+    "ARE", "EREsp", "EDv", "AREspe", "AIJE", "TutCautAnt", "ADI", "ADPF", "ADC",
+    "AgR-REspe", "AgR-AI", "AgR-RO", "AgR-AREspe", "AgR-AR", "AgR-MS", "AgR-AC",
+    "ED-AgR", "R-Rp", "RRAg", "AIRR", "ARR", "AgARR", "ROT", "PExt",
 ]
 #: Abreviações com ponto que aparecem no nível 2. Cada uma custou uma citação
 #: perdida no goldenset: `Ag. Int. No 7001184-…`, `AgRg no H.C. N° 891369`,
@@ -177,7 +195,18 @@ RX_ARTIGO = re.compile(
     # O nome da lei atravessa a quebra de linha: `art 312 do Código\nde
     # Processo Penal` era cortado em `art 312 do Código`, o que perdia a
     # citação por IoU e ainda entregava um `real` no lugar errado.
-    r"(?:\s*,?\s*d[aeo]s?\s+[^,;.]{2,60})?",
+    #
+    # A lei citada pelo NÚMERO precisa de alternativa própria, e ela vem antes:
+    # `[^,;.]{2,60}` para no primeiro ponto e entrega `art. 14 da Lei nº 8`.
+    # O estrago é duplo — o trecho perde IoU contra o gabarito **e** o
+    # resolvedor lê "Lei nº 8", conclui que essa lei não está na base e
+    # carimba a citação como inventada. Medido em 19 sondas de lei: sem esta
+    # alternativa, a tabela de leis PIORA o resultado (13/19 contra 15/19).
+    r"(?:\s*,?\s*d[aeo]s?\s+(?:"
+    r"(?:Lei(?:\s+Complementar)?|Decreto(?:\s*-\s*Lei)?|LC|DL|MP"
+    r"|Medida\s+Provis[óo]ria)\s*(?:n?[º°o]?\.?\s*)?"
+    r"\d{1,3}(?:\.\d{3})*(?:\s*/\s*\d{2,4})?"
+    r"|[^,;.]{2,60}))?",
     re.IGNORECASE)
 
 #: As formas genéricas — sem número, portanto nunca `real`.
@@ -187,45 +216,80 @@ RX_ARTIGO = re.compile(
 #: demais, IoU abaixo de 0,5, e a citação contava como perdida **e** como
 #: falso positivo. Nome próprio casa com maiúscula inicial ou caixa alta
 #: inteira, porque o corpus tem as duas (`Rosa Weber`, `CARLOS AUGUSTO`).
+#
+#: Duas correções que valeram 0,03 de sobreposição média no ajuste:
+#:
+#: * `(?-i:...)`: o padrão inteiro é IGNORECASE, e com ele a exigência de
+#:   maiúscula não valia nada — `[A-Z]` casava minúscula, e o trecho seguia
+#:   pela oração adiante: `…Flávio Dino⏎para sustentar tese` (IoU 0,64).
+#: * o ponto saiu do conjunto de caracteres do nome: com ele, `Celso De
+#:   Mello.` emendava na frase seguinte (`…Mello. Antes de avançar`, IoU
+#:   0,74). O título (`Min.`, `Rel.`) continua entrando, mas por um prefixo
+#:   explícito — é assim que o gabarito anota: `Rel. Min. Flávio Dino`.
 _NOME_PROPRIO = (
-    r"(?:[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*"
-    r"(?:\s+(?:d[aeo]s?\s+)?[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*){0,4})"
+    r"(?-i:(?:Min(?:istr[oa])?\.?\s+|Des(?:embargador[a]?)?\.?\s+"
+    r"|Rel(?:ator[a]?)?\.?\s+){0,2}"
+    r"[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’]*"
+    r"(?:\s+(?:d[aeo]s?\s+)?[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’]*){0,4})"
 )
 
-#: O nome do tribunal por extenso, fechado. `[^.;]{0,45}` passava de
-#: `Superior Tribunal de Justiça` e continuava pela oração adiante.
-_TRIBUNAL_EXTENSO = (
-    r"(?:Supremo\s+Tribunal\s+Federal"
-    r"|Superior\s+Tribunal\s+(?:de\s+Justi[çc]a|Militar|do\s+Trabalho)"
-    r"|Tribunal\s+Superior\s+(?:do\s+Trabalho|Eleitoral)"
-    r"|tribunais\s+superiores)"
+#: Como o documento apresenta o relator. O dev traz quatro formas; estas
+#: cobrem as vizinhas — `relatado pela`, `sob a relatoria de`, `da lavra de`.
+#: Medido em 9 redações genéricas montadas com tribunal, ano e relator da
+#: base: 6 achadas antes, 9 depois, todas com fronteira exata. O `d[eoc]`
+#: tolera o OCR do nível 2, que escreve `relatoria dc Sérgio Kukinã`.
+_RELATORIA = (
+    r"(?:relatoria|relatad[oa]|Rel\.?\s*Min\.?|Rel\.?|relator[a]?|lavra)\s*"
+    r"(?:sob\s+a\s+relatoria\s+d[eoc]s?\s+|d[eoc]s?\s+|p[eo]l[oa]s?\s+)?"
 )
 
 RX_GENERICA = re.compile(
     r"(?:"
-    r"(?:julgado|precedente|ac[óo]rd[ãa]o|decis[ãa]o|entendimento)\s+"
-    r"(?:d[oa]\s+)?(?:STF|STJ|TST|TSE|STM)[^.;]{0,90}?"
-    r"(?:relatoria|Rel\.?\s*Min\.?|relator)\s*(?:de\s+)?" + _NOME_PROPRIO +
+    # O `[^.;\n]{0,40}?` entre o substantivo e a sigla do tribunal é o que
+    # aceita `precedente da Primeira Turma do STF`: o órgão julgador entra no
+    # meio da frase e antes nada casava.
+    r"(?:julgado|precedente|ac[óo]rd[ãa]o|decis[ãa]o|entendimento|aresto)\s+"
+    r"(?:d[oa]s?\s+)?(?:[^.;\n]{0,40}?\s+)?(?:STF|STJ|TST|TSE|STM)[^.;]{0,90}?"
+    + _RELATORIA + _NOME_PROPRIO +
     r"|"
     r"(?:" + _ALT_CLASSES + r")\s+(?:d[oa]\s+(?:STF|STJ|TST|TSE|STM)\s*,?\s*)?"
-    r"de\s+\d{4}\s*,\s*(?:Rel\.?\s*Min\.?|relatoria)\s*(?:de\s+)?" + _NOME_PROPRIO +
-    r"|"
-    r"artigo\s+correspondente\s+d[oa]\s+[^,;.\n]{3,60}"
-    r"|"
-    # `reiterados precedentes do Superior Tribunal de Justiça`: o desafio anota
-    # isto como `incompleta` — identifica um tribunal e uma tese, sem chegar a
-    # um julgado. O nome por extenso é obrigatório; a sigla sozinha
-    # ("precedentes do STJ") não aparece anotada.
-    r"(?:reiterados|sucessivos|in[úu]meros|diversos|v[áa]rios)\s+"
-    r"(?:precedentes|julgados|ac[óo]rd[ãa]os)\s+d[oa]s?\s+" + _TRIBUNAL_EXTENSO +
+    r"de\s+\d{4}\s*,\s*" + _RELATORIA + _NOME_PROPRIO +
     r")",
     re.IGNORECASE)
 
-# NOTA sobre o que **saiu** daqui: o padrão `jurisprudência pacífica desta
-# Corte` foi removido. Ele é jurisprudência genuína — e é `GENERIC_JURIS` na
-# ontologia do tagger —, mas o desafio **não** a anota como citação: eram 5
-# dos 6 falsos positivos, todos de `incompleta`. As duas tarefas discordam de
-# propósito, e a diferença é do desafio, não do corpus.
+# NOTA sobre o que **saiu** daqui — três padrões, pelo mesmo motivo:
+#
+# * `jurisprudência pacífica desta Corte`: jurisprudência genuína (e
+#   `GENERIC_JURIS` na ontologia do tagger), mas o desafio não a anota — eram 5
+#   dos 6 falsos positivos, todos de `incompleta`;
+# * `reiterados precedentes do Superior Tribunal de Justiça`;
+# * `artigo correspondente do Código de Processo Civil`.
+#
+# Os dois últimos ERAM anotados no goldenset até 15/09/2026 e tinham ramo
+# próprio aqui. A versão final do dataset os removeu, com o critério anunciado
+# pela organização: `incompleta` só quando a citação aponta para uma fonte
+# específica. Mantê-los custava três falsos positivos nos 13 documentos de
+# ajuste — medido: 1,0866 sem eles contra 1,0516 com eles.
+#
+# O que FICA é o ramo que exige tribunal, ano e nome do relator: ele é o que
+# sustenta a classe `incompleta`, que vale um terço da macro-F1.
+
+
+#: Siglas curtas que também são UF, palavra comum ou nome de código: `AP` é
+#: o Amapá, `CC` é o Código Civil, `AC` é o Acre, `AI` abre endereço de CEP.
+#: Elas entram por um padrão próprio, que exige número FORTE — pontuado de
+#: milhar ou CNJ. Foi o que separou `CC 187.201/SP`, que é citação, de
+#: `Macapá - AP 68900-000`, que é CEP. Sem IGNORECASE de propósito: em caixa
+#: baixa nenhuma delas é sigla de classe.
+CLASSES_CURTAS = ("AP", "AR", "AC", "CC", "CJ", "CP", "PC", "Rp", "LT", "SS",
+                  "SL", "Pet", "Inq", "EI", "AI")
+_NUM_FORTE = (r"(?:\d{1,3}(?:\.\d{3})+"
+              r"|\d{1,7}[\-\s]*\d{2}[.\s]*\d{4}[.\s]*\d[.\s]*\d{2}[.\s]*\d{4})")
+_CADEIA_CURTA = r"(?:AgInt|AgRg|AgR|EDcl|ED|EDv|Ag)\s+(?:n[oa]s?|em)\s+"
+RX_CLASSE_CURTA = re.compile(
+    rf"\b(?:{_CADEIA_CURTA})?(?:{'|'.join(CLASSES_CURTAS)})"
+    rf"(?:\s*n?[º°o]?\.?\s*)?({_NUM_FORTE})"
+    rf"(?:\s*[-/(]\s*([A-Z]{{2}})\s*\)?)?")
 
 
 @dataclass(frozen=True)
@@ -315,6 +379,9 @@ def extrair(texto: str) -> list[Span]:
         # IoU — uma citação perdida e um falso positivo, do mesmo trecho.
         juntar(m, "identificada")
     for m in RX_COM_CLASSE.finditer(texto):
+        if not _e_distrator(texto, m.start()):
+            juntar(m, "identificada")
+    for m in RX_CLASSE_CURTA.finditer(texto):
         if not _e_distrator(texto, m.start()):
             juntar(m, "identificada")
     for m in RX_CNJ.finditer(texto):

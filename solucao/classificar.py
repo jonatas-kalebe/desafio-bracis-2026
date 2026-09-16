@@ -8,6 +8,8 @@ Quantos registros da base congelada esta citação alcança?
 exatamente 1   -> real         (e o id_canonico é aquele)
 mais de 1      -> real         (o melhor candidato; ver "empate" abaixo)
 nenhum         -> inventada    (o referente não existe na base)
+classe errada  -> inventada    (o número existe, mas em processo de outra
+                               classe: colisão, não citação)
 sem número     -> incompleta   (não tinha como resolver, por construção)
 ```
 
@@ -47,7 +49,8 @@ from pathlib import Path
 
 import normativos
 from extrair import Span
-from indice_cabecalho import IndiceCanonico, chaves_de_numero, sem_acento
+from indice_cabecalho import (IndiceCanonico, chaves_de_numero, classe_citada,
+                              sem_acento)
 
 AQUI = Path(__file__).resolve().parent.parent
 
@@ -172,6 +175,25 @@ def classificar(
         for r in indice.candidatos(chave, tribunal=tribunal, uf=uf):
             vistos.setdefault(r.id_canonico, r)
     cands = list(vistos.values())
+    classe = classe_citada(span.trecho)
+    if cands and classe:
+        mesma = [r for r in cands if r.classe == classe]
+        if mesma:
+            # Desempate: o número casa com dois registros e a citação diz qual
+            # deles é. `AgInt no REsp 1.599.372` é o recurso especial, não os
+            # embargos de divergência de mesmo número.
+            cands = mesma
+        elif all(r.classe for r in cands) and all(len(c) < 6 for c in chaves):
+            # O número existe na base, mas em processo de OUTRA classe: com
+            # número curto isso é colisão, não citação — `RHC 76.532` caindo
+            # na `Rcl 76.532` do STF. Medido: 10 falsos `real` em 2.000
+            # citações de número sorteado viram zero. A regra vale só para
+            # número curto: o CNJ de 20 dígitos não colide por acaso, e lá a
+            # classe citada pode divergir da do cabeçalho sem que a citação
+            # esteja errada.
+            return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
+                           "inventada", None, CONFIANCA["sem_alvo"],
+                           "numero:classe_incompativel")
     if len(cands) == 1:
         return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
                        "real", cands[0].id_canonico, CONFIANCA["unico"], "numero:unico")

@@ -3,6 +3,7 @@
 # experimento reproduzivel sem carregar o dado alheio.
 desafio1_bracis.db
 goldenset.csv
+goldenset_offsets.csv
 sample_submission.csv
 kaggle_metric.py
 json_to_submission.py

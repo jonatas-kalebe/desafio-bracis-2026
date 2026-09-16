@@ -8,6 +8,15 @@ substituição por linha de comando corrompe o escape com facilidade — acontec
 três vezes seguidas aqui, e cada vez produziu um número de "divergências" que
 parecia defeito do dataset e era defeito do teste.
 
+O NOME E A CODIFICAÇÃO DO ARQUIVO MUDARAM
+-----------------------------------------
+A versão final do dataset (15/09/2026) renomeou ``goldenset.csv`` para
+``goldenset_offsets.csv`` e passou a gravá-lo com BOM. Ler com ``utf-8`` puro
+faz o BOM grudar no primeiro cabeçalho (``﻿nivel``), e aí **toda** linha
+levanta `KeyError` em ``l["nivel"]`` — falha barulhenta, mas cujo motivo não
+aparece na mensagem. Por isso os dois nomes são aceitos e a leitura é
+``utf-8-sig``, que também lê arquivo sem BOM.
+
 A função `carregar` faz o unescape e **confere** que ``texto[inicio:fim]``
 reproduz o trecho. Se não reproduzir, levanta: um span que não bate com o texto
 inviabiliza o alinhamento por IoU, e é melhor descobrir isso aqui do que depois
@@ -21,6 +30,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent.parent
+
+#: Nomes que o desafio já deu ao mesmo arquivo, do mais recente para o mais
+#: antigo. Aceitar os dois deixa o repositório rodar com qualquer uma das
+#: versões distribuídas, sem `if` espalhado pelos scripts.
+NOMES_DO_GABARITO = ("goldenset_offsets.csv", "goldenset.csv")
 
 
 @dataclass(frozen=True)
@@ -51,10 +65,20 @@ def texto_do_documento(documento_id: str, raiz: Path = AQUI) -> str:
     return (raiz / "txt" / f"{documento_id}.txt").read_text(encoding="utf-8")
 
 
+def caminho_do_gabarito(raiz: Path = AQUI) -> Path:
+    """O goldenset que existir nesta raiz, na ordem de `NOMES_DO_GABARITO`."""
+    for nome in NOMES_DO_GABARITO:
+        caminho = raiz / nome
+        if caminho.exists():
+            return caminho
+    raise FileNotFoundError(
+        f"nenhum goldenset em {raiz}: esperado um de {list(NOMES_DO_GABARITO)}")
+
+
 def carregar(raiz: Path = AQUI, *, conferir: bool = True) -> list[Citacao]:
     """Lê o gabarito e confere cada span contra o texto do documento."""
     linhas = list(csv.DictReader(
-        (raiz / "goldenset.csv").open(encoding="utf-8")))
+        caminho_do_gabarito(raiz).open(encoding="utf-8-sig")))
     cache: dict[str, str] = {}
     saida: list[Citacao] = []
     divergentes: list[tuple[str, str, str]] = []
