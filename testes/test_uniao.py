@@ -236,11 +236,14 @@ def test_a_premissa_do_diagnostico_de_sumula_continua_valendo():
     autoriza a conclusao, nao um detalhe de implementacao.
     """
     from extrair import RX_SUMULA
-    from gabarito import carregar
+    from gabarito import NOMES_DO_GABARITO, carregar
     from particao import documentos_da_parte
 
-    if not (AQUI / "goldenset.csv").exists():
-        pytest.skip("goldenset.csv nao esta neste checkout (insumo de terceiro, fora do git)")
+    # O arquivo mudou de nome na versao final do dataset (goldenset.csv ->
+    # goldenset_offsets.csv); conferir so o nome antigo fazia este teste PULAR
+    # em silencio, que e pior do que falhar.
+    if not any((AQUI / nome).exists() for nome in NOMES_DO_GABARITO):
+        pytest.skip("goldenset nao esta neste checkout (insumo de terceiro, fora do git)")
     docs = documentos_da_parte("ajuste")
     cits = [c for c in carregar() if c.documento_id in docs]
     sumulas = [c for c in cits if RX_SUMULA.search(c.trecho)]
