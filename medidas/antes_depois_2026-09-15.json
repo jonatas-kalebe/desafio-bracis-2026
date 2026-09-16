@@ -1,0 +1,49 @@
+{
+  "quando": "2026-09-15",
+  "dataset": "versao final de 15/09/2026: goldenset_offsets.csv com 192 citacoes, base com 1.014 registros (996 acordaos, 13 dispositivos, 5 sumulas)",
+  "pergunta": "quanto as mudancas de melhorias-regex valem, medidas com o mesmo instrumento nos dois lados",
+  "como": {
+    "instrumentos": [
+      "solucao/gabarito.py (le goldenset_offsets.csv)",
+      "solucao/gerar_submissao.py --parte ajuste (metrica oficial, metade AJUSTE)",
+      "solucao/avaliar_spans.py (nivel de trecho, nos 26 documentos)",
+      "solucao/bancada.py --sorteios 300 (4 suites geradas da base)"
+    ],
+    "sujeitos": [
+      "extrair.py", "classificar.py", "indice_cabecalho.py", "normativos.py"
+    ],
+    "receita": [
+      "git checkout bracis-frozen-1.083 -- solucao/extrair.py solucao/classificar.py solucao/indice_cabecalho.py solucao/normativos.py",
+      "python -m solucao.gerar_submissao && python -m solucao.avaliar_spans && python -m solucao.bancada --sorteios 300",
+      "git checkout HEAD -- solucao/extrair.py solucao/classificar.py solucao/indice_cabecalho.py solucao/normativos.py"
+    ],
+    "cuidado": "a bancada precisa ler numero E classe do proprio cabecalho (commit 60829d6). Enquanto ela pedia a classe ao indice, a versao congelada - cujo indice nao tem esse campo - recebia citacao sem sigla e dava 422 'nao detectada' que eram artefato do instrumento."
+  },
+  "antes": {
+    "ref": "bracis-frozen-1.083",
+    "metrica_ajuste": {"score_final": 1.0516, "n1": {"macro_f1": 0.9333, "tau": 0.0, "b": 0.0978, "score": 1.0246}, "n2": {"macro_f1": 0.9713, "tau": 0.0, "b": 0.0965, "score": 1.0650}},
+    "spans_26_documentos": {"gabarito": 192, "casados": 192, "perdidos": 0, "falsos_positivos": 4, "recall": 1.0, "precisao": 0.98},
+    "indice": {"chaves": 2492, "chaves_ambiguas": 524},
+    "ida_e_volta": {"id certo": 752, "inventada": 135, "id de outro registro": 79, "nao detectada": 27, "sem numero no cabecalho": 3},
+    "inventadas_que_viraram_real": 0,
+    "sorteadas_que_viraram_real": {"Rcl": 3, "RHC": 2, "de": "300 por classe"},
+    "distratores_indevidos": 0
+  },
+  "depois": {
+    "ref": "melhorias-regex",
+    "metrica_ajuste": {"score_final": 1.0978, "n1": {"macro_f1": 1.0, "tau": 0.0, "b": 0.0978, "score": 1.0978}, "n2": {"macro_f1": 1.0, "tau": 0.0, "b": 0.0978, "score": 1.0978}},
+    "spans_26_documentos": {"gabarito": 192, "casados": 192, "perdidos": 0, "falsos_positivos": 0, "recall": 1.0, "precisao": 1.0},
+    "indice": {"chaves": 1439, "chaves_ambiguas": 173},
+    "ida_e_volta": {"id certo": 905, "inventada": 4, "id de outro registro": 79, "nao detectada": 5, "sem numero no cabecalho": 3},
+    "inventadas_que_viraram_real": 0,
+    "sorteadas_que_viraram_real": {},
+    "distratores_indevidos": 0
+  },
+  "leitura": [
+    "o ganho de nota na metade AJUSTE (1,0516 -> 1,0978) vem de dois lugares: os 4 falsos positivos das frases que sairam do gabarito e o acordao do TST que a base nao achava pelo proprio numero",
+    "o ganho que NAO aparece na nota esta na ida e volta: 752 -> 905 ids certos, e 135 -> 4 acordaos que a propria base dava como inventados quando citados por si mesmos",
+    "tau = 0 nos dois lados na suite de inventadas; a diferenca de robustez aparece na suite de sorteadas, 5 colisoes -> nenhuma",
+    "'id de outro registro' ficou em 79 nos dois: e ambiguidade legitima (o mesmo processo com mais de uma decisao na base), que o desempate por classe nao resolve porque a classe e a mesma",
+    "o bonus de confianca (b ~ 0,0978) nao mudou: a calibracao continua pendente, e vale ~0,002"
+  ]
+}
