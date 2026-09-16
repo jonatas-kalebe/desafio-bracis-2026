@@ -1,12 +1,17 @@
 """Extrai, classifica, resolve e grava os JSONs + `submission.csv`.
 
-    python -m solucao.gerar_submissao                      # gera e mede
-    python -m solucao.gerar_submissao --saida entregas/    # só gera
+    python -m solucao.gerar_submissao                      # gera e mede o AJUSTE
+    python -m solucao.gerar_submissao --saida entregas/    # idem, noutra pasta
+    python -m solucao.gerar_submissao --sem-medir          # só gera
 
 Roda o pipeline inteiro sobre os documentos que existirem em `txt/` e, quando
-o `goldenset.csv` cobre esses documentos, mede com a **métrica oficial**
+o goldenset cobre esses documentos, mede com a **métrica oficial**
 (`kaggle_metric.py`) em vez de uma reimplementação. Medir com a métrica de
 casa e submeter com a deles é como o placar diverge sem ninguém perceber.
+
+A medição é da metade **AJUSTE** por padrão. Medir os 26 documentos de uma vez
+seria a corrida confirmatória do lacre, que acontece uma vez só e passa por
+`abrir_lacrado.py` — por isso `--parte tudo` existe, avisa, e não é o padrão.
 """
 
 from __future__ import annotations
@@ -62,8 +67,8 @@ def _celula(decisoes: list[Decisao]) -> str:
     return "|".join(partes) if partes else "-"
 
 
-def medir(por_doc: dict[str, list[Decisao]]) -> dict | None:
-    """Roda a métrica oficial contra o goldenset, se ele cobrir os documentos."""
+def medir(por_doc: dict[str, list[Decisao]], parte: str = "ajuste") -> dict | None:
+    """Roda a métrica oficial contra o goldenset, na metade pedida."""
     try:
         import pandas as pd
 
@@ -73,6 +78,10 @@ def medir(por_doc: dict[str, list[Decisao]]) -> dict | None:
         return {"erro": f"{type(e).__name__}: {e}"}
 
     cits = carregar(RAIZ)
+    if parte != "tudo":
+        from particao import documentos_da_parte
+        da_parte = documentos_da_parte(parte)
+        cits = [c for c in cits if c.documento_id in da_parte]
     ouro: dict[str, list] = collections.defaultdict(list)
     nivel: dict[str, int] = {}
     for c in cits:
@@ -98,6 +107,8 @@ def main() -> int:
     ap.add_argument("--saida", default="entregas", help="pasta dos JSONs")
     ap.add_argument("--csv", default="submission.csv")
     ap.add_argument("--sem-medir", action="store_true")
+    ap.add_argument("--parte", default="ajuste", choices=("ajuste", "tudo"),
+                    help="metade do goldenset usada na medição (padrão: ajuste)")
     args = ap.parse_args()
 
     indice = indice_padrao()
@@ -131,8 +142,13 @@ def main() -> int:
     print(f"csv: {RAIZ / args.csv}")
 
     if not args.sem_medir:
-        r = medir(por_doc)
-        print("\n=== métrica oficial ===")
+        if args.parte == "tudo":
+            print("ATENCAO: --parte tudo mede tambem a metade LACRADA. Isso e a",
+                  "corrida confirmatoria, que acontece uma vez so - ver abrir_lacrado.py.",
+                  file=sys.stderr)
+        r = medir(por_doc, args.parte)
+        print()
+        print(f"=== métrica oficial (metade {args.parte}) ===")
         print(json.dumps(r, ensure_ascii=False, indent=1, default=float))
     return 0
 

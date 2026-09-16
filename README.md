@@ -83,20 +83,27 @@ quatro suítes geradas da base (`python -m solucao.bancada`).
 
 Insumos de terceiros (não redistribuídos — obtenha com a organização do
 desafio e coloque aqui): `desafio1_bracis.db`, `txt/*.txt` (26 acórdãos),
-`goldenset.csv`, `sample_submission.csv`, `kaggle_metric.py`,
+`goldenset_offsets.csv` (era `goldenset.csv` até 15/09/2026; os dois nomes são
+aceitos), `sample_submission.csv`, `kaggle_metric.py`,
 `json_to_submission.py`. Os sha256 esperados estão em `MANIFEST.json`.
 
 ```bash
 cd bracis
 python -m pytest testes -q                       # 104 testes; não usam o goldenset
-python -m solucao.gerar_submissao --saida entregas/   # JSONs do contrato + submission.csv (+ métrica se o goldenset cobrir)
+python -m solucao.gerar_submissao                # JSONs do contrato + submission.csv + métrica na metade AJUSTE
+python -m solucao.bancada                        # 4 suítes geradas da base; sai com 1 se um invariante cair
 python -m solucao.avaliar_spans                  # recall/precisão de SPAN (IoU >= 0,5) contra o gabarito
 python -m solucao.erros --clusters --parte ajuste     # onde o score se perde, por causa observável
 python -m solucao.abrir_lacrado                  # o que falta para poder abrir o lacrado (sem --abrir, não abre)
 ```
 
-`python` = um Python 3.12 com `numpy` e `pandas` (a métrica oficial precisa
-deles). Rode sempre de dentro de `bracis/`.
+`python` = um Python 3.11 ou 3.12 com `numpy` e `pandas` (a métrica oficial
+precisa deles): `python -m pip install pytest pandas`. Rode sempre de dentro
+de `bracis/`.
+
+A medição de `gerar_submissao` é da metade **AJUSTE**. `--parte tudo` mede os
+26 de uma vez, avisa no stderr e é a corrida confirmatória do lacre — veja
+`abrir_lacrado.py` antes de usar.
 
 ## 4. Estrutura
 
