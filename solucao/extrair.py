@@ -44,7 +44,20 @@ ZONA_CABECALHO = 700
 _RX_DISTRATOR = re.compile(
     r"(?:processo|autos|protocolo|memorial|of[ií]cio|peti[cç][aã]o|"
     r"inscri[cç][aã]o|oab|fls?\.|folhas?|valor da causa|guia|"
-    r"c[oó]digo de barras)\s*(?:n?[º°o]?\.?)?\s*$",
+    r"n[uú]mero [uú]nico|nup|processo origin[aá]rio|processo de origem|"
+    r"refer[eê]ncia|"
+    r"c[oó]digo de barras)\s*(?:n?[º°o]?\.?)?\s*:?\s*$",
+    re.IGNORECASE)
+
+#: Rótulos que marcam o número dos PRÓPRIOS autos e não introduzem citação em
+#: posição nenhuma. `Processo` e `Autos` ficaram de fora de propósito:
+#: `Processo n° TST-ED-E-ED-RR-41200-79.2011.5.21.0005` está no goldenset como
+#: citação `real` — a sigla de outro tribunal no meio do identificador é o que
+#: diz que a referência é externa. Estes quatro nunca são.
+_RX_AUTOS_PROPRIOS = re.compile(
+    r"(?:n[uú]mero\s+[uú]nico|nup|processo\s+origin[aá]rio|"
+    r"processo\s+de\s+origem)\s*(?:n?[º°o]?\.?)?\s*:?\s*"
+    r"(\d[\d.\-/\s]{6,30}\d)",
     re.IGNORECASE)
 
 #: Classes processuais como aparecem nas citações. Ordem por comprimento no uso.
@@ -341,11 +354,20 @@ _ESPACOS_ESTRANHOS = str.maketrans({" ": " ", " ": " ", " ": " ",
                                     " ": " ", "﻿": " "})
 
 
+def _digitos(trecho: str) -> str:
+    return re.sub(r"\D", "", trecho)
+
+
 def extrair(texto: str) -> list[Span]:
     """Todos os spans de citação do documento, sem sobreposição."""
     original = texto
     texto = texto.translate(_ESPACOS_ESTRANHOS)
     achados: list[Span] = []
+    # O número dos próprios autos, quando o documento o declara com rótulo
+    # inequívoco, é distrator em QUALQUER posição — a zona de cabeçalho não
+    # alcança quando a peça repete o número no meio do texto, nem quando o
+    # rótulo aparece depois dos 700 primeiros caracteres.
+    proprios = {_digitos(m.group(1)) for m in _RX_AUTOS_PROPRIOS.finditer(texto)}
 
     def juntar(m: re.Match, familia: str) -> None:
         i, f = m.start(), m.end()
@@ -390,4 +412,6 @@ def extrair(texto: str) -> list[Span]:
             continue
         juntar(m, "identificada")
 
+    if proprios:
+        achados = [s for s in achados if _digitos(s.trecho) not in proprios]
     return _mesclar(achados)

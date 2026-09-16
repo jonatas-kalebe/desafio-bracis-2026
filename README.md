@@ -29,6 +29,29 @@ Depois que o goldenset foi partido (D-20), **nenhum número dos 26 é publicáve
 como estimativa**: o 1,083 é um número de desenvolvimento. O que se publica é
 o que sair da metade lacrada, uma vez.
 
+### Dataset final de 15/09/2026, e o branch `melhorias-regex`
+
+A organização publicou a versão final do dataset e avisou que não haverá outra.
+Três mudanças alcançam este repositório:
+
+* saíram do gabarito os trechos de `incompleta` que não apontam para fonte
+  específica (`reiterados precedentes do …`, `artigo correspondente do …`), e
+  cada um deles tinha ramo próprio no extrator — viraram falso positivo;
+* a base passou a se identificar na primeira linha de cada registro normativo
+  (`Artigo 896 do Decreto-Lei nº 5.452, de 1º de maio de 1943`, `Súmula n. 83
+  do STJ`), o que tirou de `normativos.py` a tabela escrita à mão;
+* o id de `TST-AgARR-25823-78.2015.5.24.0091` foi corrigido para o acórdão dono
+  do número, e o arquivo virou `goldenset_offsets.csv`, agora com BOM.
+
+Por isso o **1,083** da tabela acima é histórico: foi medido no dataset
+anterior, que não é mais distribuído. A tag `bracis-frozen-1.083` marca aquele
+estado. No dataset final o mesmo pipeline congelado cai para **1,0516** na
+metade AJUSTE, por causa dos falsos positivos; o branch `melhorias-regex` leva
+essa metade a **1,0978, sem erro de classe, de id ou de fronteira**.
+
+Com a metade AJUSTE zerada de erro, quem passa a medir é `solucao/bancada.py`:
+quatro suítes geradas da base (`python -m solucao.bancada`).
+
 ## 2. O método, em cinco ideias
 
 1. **Três famílias de citação, três regras** (`extrair.py`): *identificada*
