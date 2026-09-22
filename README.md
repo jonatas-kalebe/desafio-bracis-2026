@@ -1,166 +1,270 @@
-# Desafio BRACIS 2026 (JusBrasil) — citações jurídicas: real, inventada ou incompleta
+# Desafio BRACIS 2026 — detecção e verificação de citações jurídicas
 
-Solução do desafio 1 do BRACIS 2026: dado um acórdão e uma **base congelada de
-1.016 registros** (acórdãos, súmulas e dispositivos), localizar cada citação no
-texto (span em codepoints), dizer se ela é `real`, `inventada` ou `incompleta`,
-e, quando real, qual é o `id_canonico` na base. Métrica oficial: macro-F1 por
-classe com IoU ≥ 0,5, multiplicada por `(1 − 0,5·τ)`, onde τ é a fração de
-alucinações carimbadas como reais.
+Solução para o Desafio 1 do BRACIS/JusBrasil 2026. O sistema recebe um
+acórdão e uma base canônica congelada com 1.016 registros. Para cada citação,
+precisa:
 
-Este diretório é **autossuficiente**: só depende de Python 3.12 (+ `numpy` e
-`pandas` para a métrica oficial). Nasceu dentro do TCC de recuperação de casos
-legais ([`../dataset_brasileiro/`](../dataset_brasileiro/LEIA-ME.md)) e foi separado
-em 2026-09-11; o TCC guarda uma **cópia congelada** do extrator
-(`tagger/regras/extrair_citacoes.py`) e não importa nada daqui. A via opcional
-com transformer (§5) é a única que precisa do TCC instalado.
+1. localizar o trecho exato no documento;
+2. classificá-lo como `real`, `inventada` ou `incompleta`;
+3. quando for `real`, devolver o `id_canonico` correto;
+4. atribuir uma confiança à decisão final.
 
-## 1. Resultado
+A métrica combina macro-F1 por classe, casamento de spans por IoU ≥ 0,5,
+penalidade para o erro grave `inventada → real` e bônus de calibração por
+Brier score. Por isso, detectar o texto não basta: borda, classe, vínculo
+canônico e confiança precisam estar corretos ao mesmo tempo.
 
-| o quê | número | onde |
-|---|---|---|
-| pipeline de regras + índice de cabeçalho, nos 26 acórdãos do goldenset | **193 de 195 citações; score 1,083** (τ = 0 nos dois níveis de ruído) | tag `bracis-frozen-1.083`, `MANIFEST.json` |
-| recall das regras na metade AJUSTE (96 citações, 13 documentos, gabarito humano) | 0,9271 (real 0,979 · inventada 0,844 · incompleta 0,941) | `uniao_ajuste.json` |
-| transformer do TCC, alinhado, na mesma metade | 0,5729 | idem; `medidas/` |
-| **união** regras ∪ transformer | **0,9792** (real 1,000 · inventada 0,969 · incompleta 0,941) | idem, D-29 |
-| LLM isolada (GPT, sem base e sem repositório), F1 de span nos 26 | 0,9541 tolerante a espaço (0,8997 estrito) contra 0,945 das regras; a rodada com repositório deu 1,0000 e foi descartada (lia o gabarito) | `baseline_llm.py`, EXP-LLM-SPAN-BASELINE, D-17, D-28, D-30 |
-| metade LACRADA | **nunca aberta** | `abrir_lacrado.py`, `aberturas_do_lacrado.jsonl` (não existe) |
+## Resultado atual
 
-Depois que o goldenset foi partido (D-20), **nenhum número dos 26 é publicável
-como estimativa**: o 1,083 é um número de desenvolvimento. O que se publica é
-o que sair da metade lacrada, uma vez.
+Última rodada consolidada em 22/09/2026:
 
-## 2. O método, em cinco ideias
+| Avaliação | Resultado | Observação |
+| --- | ---: | --- |
+| BRACIS, 13 documentos da metade de ajuste | **1,0837** | antes da calibração: 1,0686 |
+| Nível 1 do ajuste | **1,1000** | macro-F1 1,0000; τ = 0 |
+| Nível 2 do ajuste | **1,0756** | macro-F1 0,9794; τ = 0 |
+| Auditoria externa reservada | **1,09996** | 156/156 decisões corretas em 52 documentos |
+| Piloto externo completo | **1.680/1.680** decisões corretas | 560 documentos, 170 processos-fonte |
+| Detector em spans humanos externos | **89/98** | modelo-base: 14/98; união: 90/98 |
+| Testes automatizados | **117 aprovados** | extração, OCR, índice, fusão e calibração |
 
-1. **Três famílias de citação, três regras** (`extrair.py`): *identificada*
-   (traz número: `AREsp nº 1.996.496/RJ`, `RR-1835-06.2010.5.15.0042`),
-   *normativa* (`art. 373, I, do CPC`, `Súmula Vinculante 10`) e *genérica*
-   (`julgado do STF de 2024 pela relatoria de Dias Toffoli` — sem número,
-   logo `incompleta` por construção). Os distratores do cabeçalho (número dos
-   próprios autos, OAB, `fls.`, valor da causa) são suprimidos por **zona e
-   rótulo**, nunca pelo formato do número.
-2. **A classe vem da cardinalidade** (`classificar.py`): quantos registros da
-   base a citação alcança? um ou mais → `real`; nenhum → `inventada`; sem
-   número → `incompleta`. Nenhum caminho chuta `real` sem casamento — é o
-   único jeito de τ ficar em zero, e τ é o erro mais caro do desafio.
-3. **Ser o processo ≠ citá-lo** (`indice_cabecalho.py`): o FTS devolve quem
-   *menciona* o número; buscar `1.276.977` traz seis acórdãos do STF e nenhum
-   *é* o RE 1.276.977. O índice faz o parsing do cabeçalho (formato estável por
-   tribunal) e usa a sequência de dígitos como chave — invariante sob todo o
-   ruído do nível 2, que nunca troca dígito por dígito.
-4. **Súmula e lei resolvem por regra própria** (`normativos.py`): os 18
-   registros que não são acórdão são o alvo, não o texto que os menciona.
-5. **Metade de ajuste, metade lacrada** (`particao.py`, D-20): a partir do
-   momento em que se ajusta uma regra olhando o número, os 26 viram conjunto
-   de desenvolvimento. A partição é por documento (layout vaza), o lacre é
-   versionado (`particao_ajuste_lacrado.json`, `congelamento.json`) e
-   `abrir_lacrado.py` recusa a corrida se qualquer arquivo sob congelamento
-   mudou, se a árvore está suja ou se já foi aberto.
+A metade BRACIS lacrada não foi aberta durante esse refino. Os números BRACIS
+acima são de desenvolvimento e não devem ser apresentados como estimativa
+cega de generalização.
 
-## 3. Como rodar
+Os relatórios completos estão em:
 
-Insumos de terceiros (não redistribuídos — obtenha com a organização do
-desafio e coloque aqui): `desafio1_bracis.db`, `txt/*.txt` (26 acórdãos),
-`goldenset.csv`, `sample_submission.csv`, `kaggle_metric.py`,
-`json_to_submission.py`. Os sha256 esperados estão em `MANIFEST.json`.
+- `RESULTADO_REFINO_1_1_2026-09-22.md`;
+- `RESULTADO_PILOTO_ORGANICO_2026-09-22.md`;
+- `PESQUISA_FUSAO_PLATINUM.md`;
+- `PLANO_1_1_ORGANICO.md`;
+- `medidas/pipeline_calibrada_ajuste_20260922.json`;
+- `medidas/piloto_auditoria_calibrada_20260922.json`.
+
+## Como a solução funciona
+
+A arquitetura é híbrida. Regras de alta precisão e um índice canônico fazem o
+trabalho determinístico; modelos neurais são usados como proponentes e
+verificadores, sempre atrás de uma política conservadora de fusão.
+
+```text
+texto do acórdão
+      │
+      ├── regras jurídicas ───────────────┐
+      │                                   │
+      └── detector neural de candidatos ──┤
+                                          ▼
+                                  fusão ancorada
+                                          │
+                                          ▼
+                                verificador de referência
+                                          │
+                                          ▼
+                                  índice canônico
+                                          │
+                                          ▼
+                         classe + ID + confiança calibrada
+```
+
+### 1. Extração por famílias
+
+`solucao/extrair.py` separa as citações em três famílias:
+
+- **identificada**: possui número ou identificador, como
+  `REsp 607.930/DF` ou `TST-AIRR-25823-78.2015.5.24.0091`;
+- **normativa**: artigo, lei, súmula ou tema;
+- **genérica**: fala de julgado ou jurisprudência sem fornecer número
+  suficiente, sendo normalmente `incompleta`.
+
+O extrator trata espaços não separáveis, quebras de linha dentro do número,
+sequenciais CNJ curtos e confusões comuns de OCR (`O/0`, `l/1`, `S/5`). Ele
+também remove distratores como número dos próprios autos, OAB, folhas, datas e
+valores monetários.
+
+### 2. Índice canônico: ser o processo não é apenas mencioná-lo
+
+`solucao/indice_cabecalho.py` constrói um índice em memória a partir da base
+congelada. O número próprio do processo é extraído do cabeçalho ou da fórmula
+jurídica que identifica os autos. Isso evita um erro importante: um acórdão
+pode mencionar dezenas de processos no voto, mas essas menções não tornam o
+acórdão o registro canônico daqueles processos.
+
+Os números são normalizados para chaves de dígitos. CNJs mantêm sua estrutura
+de 20 dígitos, inclusive quando o sequencial aparece sem zeros à esquerda ou
+partido por quebra de linha.
+
+### 3. Classificação e vínculo
+
+`solucao/classificar.py` consulta o índice:
+
+- um alvo único confirmado → `real` com `id_canonico`;
+- nenhum alvo para uma referência completa → `inventada`;
+- referência sem informação suficiente → `incompleta`;
+- vários alvos → rota ambígua, com confiança conservadora e desempate por
+  compatibilidade textual.
+
+Normas são resolvidas separadamente por `solucao/normativos.py`. Nenhuma rota
+de produção declara `real` apenas porque o texto “parece jurídico”; é preciso
+evidência no banco. Essa restrição manteve `τ = 0` nas avaliações atuais.
+
+### 4. Detector neural de bordas
+
+O detector original tinha bom comportamento no ruído sintético, mas recuperava
+apenas 14 de 98 citações do ouro humano externo com IoU ≥ 0,5. A análise mostrou
+que as anotações humanas frequentemente incluem classe, número, relator,
+turma e data no mesmo span.
+
+Foi treinado um especialista de bordas com exemplos humanos externos e exemplos
+jurídicos ruidosos. Resultado:
+
+- especialista: 89/98;
+- união dos detectores: 90/98;
+- borda exata: 47/98;
+- preservação de recall alto em OCR, truncamento e quebra de layout;
+- zero candidatos nos negativos da avaliação exportada.
+
+O especialista não substitui sozinho o detector geral. A integração usa
+**fusão ancorada**: ele pode ampliar uma referência já sustentada por regras ou
+evidência canônica, mas não injeta livremente candidatos na saída final.
+
+### 5. Verificação e fusão ancorada
+
+O verificador recebe o candidato marcado no contexto e decide entre
+`COMPLETA`, `INCOMPLETA` e `NAO_REF`. Depois disso, o índice decide existência
+e vínculo; o modelo não é usado para “adivinhar” se um registro existe.
+
+A fusão ancorada também bloqueia números dos próprios autos e novidades
+neurais sem prova canônica. No ajuste, o detector especializado melhorou as
+bordas externas sem alterar a nota final e sem criar regressão. Por isso ele
+permanece experimental até demonstrar ganho de classe/ID na pipeline inteira.
+
+### 6. Calibração final
+
+A confiança deve representar a probabilidade de a **predição completa** estar
+correta: span, classe e ID. Ela não é simplesmente a probabilidade emitida
+pelo verificador.
+
+As rotas estruturais foram calibradas em 0,98 depois de 1.680 decisões corretas
+em 560 documentos sintéticos externos, separados por 170 processos-fonte.
+Rotas ambíguas preservam a confiança conservadora anterior. Essa mudança levou
+o ajuste de 1,0686 para 1,0837 sem alterar F1 ou τ.
+
+## Protocolo experimental
+
+Os 26 documentos BRACIS foram divididos por documento:
+
+- 13 em `ajuste`, usados para diagnóstico;
+- 13 na metade `lacrado`, reservados para uma única avaliação final.
+
+A partição está em `particao_ajuste_lacrado.json`. O lacre e seus hashes estão
+em `congelamento.json`. A abertura é controlada por
+`solucao/abrir_lacrado.py`, que verifica alterações, estado do Git e registros
+anteriores de abertura.
+
+O conjunto externo foi separado por processo de origem antes da geração de
+variantes, impedindo que exemplos irmãos atravessem treino, desenvolvimento e
+auditoria:
+
+- treino: 110 fontes, 440 documentos;
+- desenvolvimento: 34 fontes, 68 documentos;
+- auditoria: 26 fontes, 52 documentos.
+
+Os documentos BRACIS e seu gabarito não foram usados para gerar esses exemplos.
+
+## Por que a nota total ainda não é 1,1 no ajuste
+
+Restam dois erros de nível 2:
+
+1. **Vínculo canônico contraditório**: o ouro de
+   `TST-AgARR-25823-78.2015.5.24.0091` aponta para um registro cujo processo
+   próprio é outro. O número citado pertence como autos próprios a outro
+   registro da base. Uma exceção para escolher o ID do ouro seria memorização.
+2. **Política inconsistente para referência genérica**: o trecho
+   `reiterados precedentes do Superior Tribunal de Justiça` é anotado como
+   `incompleta` em um documento e não é anotado em outro contexto equivalente.
+
+Com os dois erros preservados, elevar confiança até 0,99 praticamente não muda
+o teto: a nota fica em aproximadamente 1,0838. Atingir 1,1 no ajuste exigiria
+F1 perfeito e confiança quase perfeita, o que neste caso implicaria codificar
+as duas inconsistências. O projeto deliberadamente não faz isso.
+
+## Como reproduzir
+
+### Solução determinística e testes independentes
+
+Requer Python 3.12, `numpy`, `pandas` e `pytest`:
 
 ```bash
-cd bracis
-python -m pytest testes -q                       # 104 testes; não usam o goldenset
-python -m solucao.gerar_submissao --saida entregas/   # JSONs do contrato + submission.csv (+ métrica se o goldenset cobrir)
-python -m solucao.avaliar_spans                  # recall/precisão de SPAN (IoU >= 0,5) contra o gabarito
-python -m solucao.erros --clusters --parte ajuste     # onde o score se perde, por causa observável
-python -m solucao.abrir_lacrado                  # o que falta para poder abrir o lacrado (sem --abrir, não abre)
+python -m pytest testes -q
+python -m solucao.gerar_submissao --saida entregas/
+python -m solucao.avaliar_spans
+python -m solucao.erros --clusters --parte ajuste
+python -m solucao.abrir_lacrado
 ```
 
-`python` = um Python 3.12 com `numpy` e `pandas` (a métrica oficial precisa
-deles). Rode sempre de dentro de `bracis/`.
+### Piloto externo
 
-## 4. Estrutura
+Com a base canônica disponível localmente:
 
+```bash
+python piloto_organico_tst.py --saida piloto_organico_tst_v2
+python avaliar_piloto_tst.py --dados piloto_organico_tst_v2/dev.jsonl
 ```
-bracis/
+
+Os scripts Platinum de detector, Laya e fusão usam componentes e pesos do
+repositório de pesquisa principal. Os checkpoints são grandes e não são
+redistribuídos neste repositório. A solução determinística em `solucao/`
+continua executável sem esses modelos.
+
+## Estrutura do repositório
+
+```text
+.
 ├── README.md
-├── MANIFEST.json                    sha256 dos insumos de terceiros (o que torna o experimento reproduzível sem carregá-los)
-├── particao_ajuste_lacrado.json     os 26 ids partidos em 13 + 13, com sha256 (D-20)
-├── congelamento.json                o lacre: commit, passos do alinhamento, política do ensemble, τ, normalização; bloco aditivo da reorganização
-├── uniao_ajuste.json                as seis políticas de ensemble medidas na metade AJUSTE
-├── ablacao_alinhamento_ajuste.json  cada passo do alinhamento medido sozinho
-├── analise_ajuste.py                onde o transformer alinhado fica em relação ao GPT (metade AJUSTE)
-├── medidas/                         medida_transformer_<checkpoint>*.json — só números, nada do goldenset
+├── MANIFEST.json
+├── particao_ajuste_lacrado.json
+├── congelamento.json
+├── PLANO_1_1_ORGANICO.md
+├── PESQUISA_FUSAO_PLATINUM.md
+├── RESULTADO_PILOTO_ORGANICO_2026-09-22.md
+├── RESULTADO_REFINO_1_1_2026-09-22.md
+├── piloto_organico_tst.py
+├── avaliar_piloto_tst.py
+├── diagnosticar_pipeline_ajuste.py
+├── medidas/
 ├── solucao/
-│   ├── extrair.py                   as três famílias, os distratores, a tolerância a ruído  [sob congelamento]
-│   ├── classificar.py               cardinalidade → classe; empate continua real          [sob congelamento]
-│   ├── indice_cabecalho.py          ser ≠ citar: índice chave → registro
-│   ├── normativos.py                súmulas e dispositivos
-│   ├── gabarito.py                  leitura do goldenset com o unescape certo (e a prova de que é)
-│   ├── particao.py                  metade AJUSTE / LACRADA                                  [sob congelamento]
-│   ├── gerar_submissao.py           o pipeline ponta a ponta + métrica oficial
-│   ├── avaliar_spans.py             recall e precisão de span
-│   ├── alinhar.py                   pós-processamento dos spans do transformer (costurar, origem, rubrica, artigo) [sob congelamento]
-│   ├── uniao.py                     as seis políticas de ensemble, materializadas            [sob congelamento]
-│   ├── avaliar_transformer.py       um checkpoint do TCC contra o gabarito humano
-│   ├── erros.py                     o score por citação e por causa (13 categorias, multirrótulo)
-│   ├── baseline_llm.py              o GPT como régua de "nível de LLM"
-│   └── abrir_lacrado.py             abre a metade lacrada uma vez, com lacre conferido
-├── testes/                          alinhar, erros, união, fuzz da extração (constroem as citações a partir de moldes próprios)
-└── .gitignore                       insumos de terceiros e saídas locais ficam fora
+│   ├── extrair.py
+│   ├── classificar.py
+│   ├── indice_cabecalho.py
+│   ├── normativos.py
+│   ├── gerar_submissao.py
+│   ├── erros.py
+│   └── abrir_lacrado.py
+├── testes/          # suíte determinística original
+└── tests/           # regressões do piloto, OCR, fusão e calibração
 ```
 
-## 5. A via com transformer (opcional)
+## Política de dados
 
-`avaliar_transformer.py`, `uniao.py` (políticas `TRANSFORMER`, `UNION`,
-`INTERSECTION`, `RULES+CONF`, `RULES+FALLBACK`), `erros.py --ouro-maquina` e
-`analise_ajuste.py` leem checkpoints e o cache de inferência do tagger do TCC.
-Eles importam `tagger.*` **tarde** (só quando chamados) e esperam o pacote
-`dataset_brasileiro` no `sys.path`:
+Os seguintes arquivos são insumos de terceiros e não são publicados:
 
-```bash
-set PYTHONPATH=..\dataset_brasileiro          # Windows; export no bash
-python -m solucao.uniao --politicas
-```
+- `desafio1_bracis.db`;
+- `goldenset.csv`;
+- `txt/*.txt`;
+- métrica e arquivos oficiais do desafio;
+- pesos, checkpoints e caches neurais.
 
-Os checkpoints (gigabytes) não estão em repositório nenhum; sem eles, essas
-funções param com erro claro. A via de regras (§3) não precisa de nada disso.
+O `.gitignore` impede sua inclusão. `MANIFEST.json` mantém os hashes necessários
+para verificar os insumos localmente. O repositório publica código, testes,
+protocolos, manifestos e métricas agregadas, não o conteúdo protegido.
 
-## 6. O que o desafio ensinou ao TCC (e vice-versa)
+## Histórico e repositórios
 
-- O extrator de regras construído aqui virou o **baseline determinístico** do
-  tagger (formas do pool, negativos massivos, aparato, ouro externo, medida de
-  dificuldade) — por isso o TCC carrega a cópia congelada.
-- **O BRACIS é piso, não alvo** (D-32): seu ruído é homogêneo e injetado
-  (confusão de OCR dentro de número, número partido por espaço); o do acervo
-  real é bimodal, concentrado em poucos órgãos (CARF, TJBA, TJCE) e tem
-  artefatos que o BRACIS não tem (hífen de quebra, dígito no lugar de letra).
-  Endurecer contra o ruído do BRACIS é endurecer contra o ruído errado. E 0%
-  dos documentos do BRACIS ficam sem citação, contra 22,9% das janelas reais —
-  o desafio nunca cobra "não inventar citação onde não há".
-- Contra ouro **humano** as regras ganham do transformer (0,927 × 0,635);
-  contra ouro de **máquina** invertem (0,240 × 0,947): cada um reproduz a
-  convenção de quem o ensinou (D-25). O alinhamento de decodificação (D-21)
-  recupera parte disso sem tocar em peso, e a união é complementar (D-29).
+- Repositório independente:
+  `github.com/jonatas-kalebe/desafio-bracis-2026`, branch `main`.
+- Projeto de pesquisa completo:
+  `github.com/jonatas-kalebe/tcc-recuperacao-de-casos-legais`, pasta `bracis/`.
 
-Decisões correspondentes no registro do TCC (`dataset_brasileiro/experimentos/DECISOES.md`):
-D-01, D-17, D-20, D-21, D-22, D-25, D-27, D-28, D-29, D-30, D-32.
-
-## 7. Política de dados e lacre
-
-- Insumos do desafio são de terceiros: **usados, não redistribuídos**
-  (`.gitignore`). `MANIFEST.json` guarda os sha256; a solução, os testes, a
-  partição, o congelamento e as medidas são versionados.
-- `congelamento.json` nunca é editado nas chaves originais; a reorganização
-  acrescentou um bloco aditivo (`reorganizacao_2026-09-11`) com o caminho
-  antigo (`dataset_brasileiro/desafio_bracis/`), o novo e os sha256 (LF) dos
-  cinco arquivos sob congelamento no commit congelado. `abrir_lacrado.py`
-  compara **conteúdo**: o blob do commit congelado quando ele existe no
-  repositório; os sha256 gravados quando este diretório vive sozinho.
-- `avaliar_transformer.py` não está sob congelamento (ver o comentário em
-  `abrir_lacrado.py`) e mudou depois do commit congelado (D-27, decodificador
-  `desduplica`); o lacre não depende dele.
-
-## 8. Onde vive
-
-- Repositório próprio: `github.com/jonatas-kalebe/desafio-bracis-2026` (branch `main`), com a
-  história do desafio reconstruída a partir da pasta `dataset_brasileiro/desafio_bracis/` do TCC.
-- Dentro do TCC (`github.com/jonatas-kalebe/tcc-recuperacao-de-casos-legais`): a pasta `bracis/`.
-  Para republicar depois de mudar algo aqui: `python publicar_bracis.py --push` na raiz do TCC
-  (acrescenta um commit ao branch `bracis-standalone` com a árvore atual e empurra para `main`).
+O histórico anterior à separação foi preservado no branch independente. A
+publicação é feita a partir da árvore versionada de `bracis/`, sem enviar os
+artefatos locais ignorados.
