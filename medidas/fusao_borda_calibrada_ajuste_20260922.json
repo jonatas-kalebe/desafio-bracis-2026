@@ -1,0 +1,161 @@
+{
+  "parte": "ajuste",
+  "resultados": [
+    {
+      "nome": "REGRAS + LAYA-MELHOR (referencia)",
+      "kaggle": {
+        "score_final": 1.0833907371719547,
+        "niveis": {
+          "1": {
+            "macro_f1": 1.0,
+            "f1_por_classe": {
+              "real": 1.0,
+              "inventada": 1.0,
+              "incompleta": 1.0
+            },
+            "tau": 0.0,
+            "s": 1.0,
+            "b": 0.09972108108108108,
+            "score": 1.0997210810810811
+          },
+          "2": {
+            "macro_f1": 0.9794466403162057,
+            "f1_por_classe": {
+              "real": 0.9818181818181818,
+              "inventada": 1.0,
+              "incompleta": 0.9565217391304348
+            },
+            "tau": 0.0,
+            "s": 0.9794466403162057,
+            "b": 0.09778881355932204,
+            "score": 1.0752255652173914
+          }
+        }
+      },
+      "stats": {
+        "neural_ancorada_em_regra": 0,
+        "aceito_COMPLETA": 79,
+        "aceito_INCOMPLETA": 18
+      },
+      "tempo": 2.2585031986236572
+    },
+    {
+      "nome": "V1_CAMPEAO + REGRAS + LAYA-MELHOR (fusao ancorada)",
+      "kaggle": {
+        "score_final": 1.0833907371719547,
+        "niveis": {
+          "1": {
+            "macro_f1": 1.0,
+            "f1_por_classe": {
+              "real": 1.0,
+              "inventada": 1.0,
+              "incompleta": 1.0
+            },
+            "tau": 0.0,
+            "s": 1.0,
+            "b": 0.09972108108108108,
+            "score": 1.0997210810810811
+          },
+          "2": {
+            "macro_f1": 0.9794466403162057,
+            "f1_por_classe": {
+              "real": 0.9818181818181818,
+              "inventada": 1.0,
+              "incompleta": 0.9565217391304348
+            },
+            "tau": 0.0,
+            "s": 0.9794466403162057,
+            "b": 0.09778881355932204,
+            "score": 1.0752255652173914
+          }
+        }
+      },
+      "stats": {
+        "neural_autos_proprios_descartado": 13,
+        "neural_ancorada_em_regra": 153,
+        "neural_sem_prova_canonica": 51,
+        "aceito_COMPLETA": 79,
+        "aceito_INCOMPLETA": 18
+      },
+      "tempo": 2.187016248703003
+    },
+    {
+      "nome": "V1_CAMPEAO (conservador) + REGRAS + LAYA-MELHOR (legada)",
+      "kaggle": {
+        "score_final": 0.8618632782214593,
+        "niveis": {
+          "1": {
+            "macro_f1": 0.7758620689655172,
+            "f1_por_classe": {
+              "real": 1.0,
+              "inventada": 0.8275862068965517,
+              "incompleta": 0.5
+            },
+            "tau": 0.0,
+            "s": 0.7758620689655172,
+            "b": 0.09989500000000001,
+            "score": 0.8533668103448276
+          },
+          "2": {
+            "macro_f1": 0.7889585510275166,
+            "f1_por_classe": {
+              "real": 0.9818181818181818,
+              "inventada": 0.8333333333333334,
+              "incompleta": 0.5517241379310345
+            },
+            "tau": 0.0,
+            "s": 0.7889585510275166,
+            "b": 0.09779089285714286,
+            "score": 0.8661115121597751
+          }
+        }
+      },
+      "stats": {
+        "aceito_COMPLETA": 110,
+        "podado_nao_ref": 65,
+        "aceito_INCOMPLETA": 45
+      },
+      "tempo": 4.305488109588623
+    },
+    {
+      "nome": "V1 + ESPECIALISTA DE BORDA + REGRAS + LAYA (ancorada)",
+      "kaggle": {
+        "score_final": 1.0833907371719547,
+        "niveis": {
+          "1": {
+            "macro_f1": 1.0,
+            "f1_por_classe": {
+              "real": 1.0,
+              "inventada": 1.0,
+              "incompleta": 1.0
+            },
+            "tau": 0.0,
+            "s": 1.0,
+            "b": 0.09972108108108108,
+            "score": 1.0997210810810811
+          },
+          "2": {
+            "macro_f1": 0.9794466403162057,
+            "f1_por_classe": {
+              "real": 0.9818181818181818,
+              "inventada": 1.0,
+              "incompleta": 0.9565217391304348
+            },
+            "tau": 0.0,
+            "s": 0.9794466403162057,
+            "b": 0.09778881355932204,
+            "score": 1.0752255652173914
+          }
+        }
+      },
+      "stats": {
+        "neural_autos_proprios_descartado": 13,
+        "neural_ancorada_em_regra": 113,
+        "neural_sem_prova_canonica": 24,
+        "aceito_COMPLETA": 79,
+        "aceito_INCOMPLETA": 18
+      },
+      "tempo": 2.8334829807281494
+    }
+  ]
+}

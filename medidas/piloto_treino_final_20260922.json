@@ -1,0 +1,42 @@
+{
+  "origem": "bracis\\piloto_organico_tst_v2\\treino.jsonl",
+  "n_documentos": 440,
+  "com_v1": false,
+  "auditoria_aberta": false,
+  "segundos_inferencia": 37.271,
+  "stats": {
+    "neural_ancorada_em_regra": 0,
+    "aceito_COMPLETA": 880,
+    "aceito_INCOMPLETA": 440
+  },
+  "falhas": [],
+  "metricas": {
+    "score_final": 1.065,
+    "niveis": {
+      "1": {
+        "macro_f1": 1.0,
+        "f1_por_classe": {
+          "real": 1.0,
+          "inventada": 1.0,
+          "incompleta": 1.0
+        },
+        "tau": 0.0,
+        "s": 1.0,
+        "b": 0.065,
+        "score": 1.065
+      },
+      "2": {
+        "macro_f1": 1.0,
+        "f1_por_classe": {
+          "real": 1.0,
+          "inventada": 1.0,
+          "incompleta": 1.0
+        },
+        "tau": 0.0,
+        "s": 1.0,
+        "b": 0.06500000000000002,
+        "score": 1.065
+      }
+    }
+  }
+}

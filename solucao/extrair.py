@@ -127,13 +127,21 @@ RX_COM_CLASSE = re.compile(
     rf"(?:\s*[-/(]\s*([A-Z]{{2}})\s*\)?)?",
     re.IGNORECASE)
 
-#: Identificador do TST, que vem colado: `TST-ED-E-ED-RR-41200-79.2011.5.21.0005`
+#: Identificador do TST, que vem colado: `TST-ED-E-ED-RR-41200-79.2011.5.21.0005`.
+#: Cada campo CNJ tem largura conhecida. Isso permite aceitar confusoes OCR
+#: dentro dos campos sem engolir a proxima secao (`.\n\nIII`).
+_TST_CNJ_OCR = (
+    rf"[\d{_OCR_DIG}]{{1,7}}\s*[-–]\s*[\d{_OCR_DIG}]{{2}}"
+    rf"[.\s]*[\d{_OCR_DIG}]{{4}}[.\s]*[\d{_OCR_DIG}]"
+    rf"[.\s]*[\d{_OCR_DIG}]{{2}}[.\s]*[\d{_OCR_DIG}]{{4}}"
+)
 RX_TST = re.compile(
     # Os espaços em volta do hífen são a grafia real: o goldenset traz
     # `TST- ED - E-ED-RR-41200-79.2011.5.21.0005`. Sem eles o padrão falhava
     # e sobrava só o `RR-41200-79...` do fim — span curto demais para casar
     # por IoU, ou seja, uma citação perdida **e** um falso positivo.
-    r"\bTST[\s\-]+(?:[A-Za-z]{1,6}[\s\-]+){1,6}\d[\d.\-\s]{6,40}\d",
+    rf"\bTST[\s\-]+(?:[A-Za-z]{{1,6}}[\s\-]+){{1,6}}"
+    rf"(?:{_TST_CNJ_OCR}|\d[\d.\-\s]{{6,40}}\d)",
     re.IGNORECASE)
 
 #: CNJ solto, sem classe antes.

@@ -1,0 +1,30 @@
+{
+  "origem": "bracis\\piloto_organico_tst_v2\\auditoria.jsonl",
+  "n_documentos": 52,
+  "com_v1": false,
+  "auditoria_aberta": true,
+  "segundos_inferencia": 4.136,
+  "stats": {
+    "neural_ancorada_em_regra": 0,
+    "aceito_COMPLETA": 104,
+    "aceito_INCOMPLETA": 52
+  },
+  "falhas": [],
+  "metricas": {
+    "score_final": 1.09996,
+    "niveis": {
+      "2": {
+        "macro_f1": 1.0,
+        "f1_por_classe": {
+          "real": 1.0,
+          "inventada": 1.0,
+          "incompleta": 1.0
+        },
+        "tau": 0.0,
+        "s": 1.0,
+        "b": 0.09996000000000001,
+        "score": 1.09996
+      }
+    }
+  }
+}

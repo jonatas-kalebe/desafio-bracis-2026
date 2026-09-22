@@ -1,0 +1,23 @@
+{
+  "semente": 20260922,
+  "fonte": "desafio1_bracis.db:autos_proprios_TST",
+  "nao_usa": "bracis/txt ou bracis/goldenset.csv",
+  "partes": {
+    "treino": {
+      "registros": 110,
+      "documentos": 440,
+      "sha256": "56909519407eeaa01a0c4f60d32af14691894e594745994e3129cd8e1b226da4"
+    },
+    "dev": {
+      "registros": 34,
+      "documentos": 136,
+      "sha256": "1fd45e04c23e948e4ec72b48085161b94bbdfd42de4e10385fc3359794985e92"
+    },
+    "auditoria": {
+      "registros": 26,
+      "documentos": 104,
+      "sha256": "800c6007d8b9703d5c0337ab8768c154442baf0200b3bc782c41f9c98f190336"
+    }
+  },
+  "variantes": 4
+}

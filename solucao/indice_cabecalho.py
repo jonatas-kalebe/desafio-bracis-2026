@@ -37,8 +37,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: Quanto do começo do documento conta como cabeçalho. Generoso: o TST enterra o
-#: número depois de uma ementa inteira, e cortar curto demais o deixaria de fora.
+#: Janela inicial para extrair metadados em formatos de cabeçalho curto. No
+#: TST, os autos proprios sao extraidos separadamente apos "Vistos...".
 JANELA_CABECALHO = 2400
 
 #: Comprimento do número CNJ em dígitos.
@@ -91,6 +91,16 @@ def digitos(texto: str) -> str:
 #: `inventada` — o número existia na base e não era encontrado.
 _RX_CNJ_FLEX = re.compile(
     r"(\d{1,7})[-\s]*(\d{2})[.\s]*(\d{4})[.\s]*(\d)[.\s]*(\d{2})[.\s]*(\d{4})"
+)
+
+# Nos acórdãos do TST a ementa pode vir antes da identificação dos autos.
+# A fórmula abaixo aponta para o processo JULGADO por este registro, ao
+# contrário dos muitos números de precedentes citados no voto.
+_RX_TST_VISTOS = re.compile(r"\bVistos,?\s+relatados\s+e\s+discutidos\b", re.I)
+_RX_TST_AUTOS = re.compile(
+    r"\bTST\s*[-–]\s*[A-Za-z-]{1,30}\s*[-–]\s*"
+    r"\d{1,7}\s*[-–]\s*\d{2}[.\s]*\d{4}[.\s]*5[.\s]*\d{2}[.\s]*\d{4}",
+    re.I,
 )
 
 #: Letra que o OCR troca por dígito. Vista no goldenset de nível 2:
@@ -158,6 +168,20 @@ def chaves_de_numero(texto: str) -> set[str]:
     return chaves
 
 
+def numero_proprio_tst(texto: str) -> str | None:
+    """CNJ dos autos julgados no TST, mesmo apos uma ementa longa.
+
+    A busca fica restrita ao trecho imediatamente posterior à fórmula de
+    abertura. Procurar no corpo inteiro confundiria o processo deste acórdão
+    com os precedentes que ele cita.
+    """
+    abertura = _RX_TST_VISTOS.search((texto or "")[:15000])
+    if abertura is None:
+        return None
+    caso = _RX_TST_AUTOS.search(texto, abertura.end(), abertura.end() + 1000)
+    return chave_cnj(caso.group()) if caso else None
+
+
 @dataclass
 class Registro:
     documento_id: str
@@ -169,6 +193,7 @@ class Registro:
     tipo: str
     #: Números encontrados no CABEÇALHO, em dígitos puros. É a chave de junção.
     numeros: set[str] = field(default_factory=set)
+    numero_proprio: str | None = None
     uf: str | None = None
     cabecalho: str = ""
 
@@ -221,6 +246,7 @@ class IndiceCanonico:
         self.caminho = Path(caminho_db)
         self.registros: dict[str, Registro] = {}
         self.por_numero: dict[str, list[Registro]] = defaultdict(list)
+        self.por_numero_proprio: dict[str, list[Registro]] = defaultdict(list)
         self.normativos: list[Registro] = []
 
     def construir(self) -> "IndiceCanonico":
@@ -238,6 +264,11 @@ class IndiceCanonico:
             )
             if r.natureza == "acordao":
                 r.numeros = _numeros_do_cabecalho(cab)
+                if r.tribunal == "TST":
+                    r.numero_proprio = numero_proprio_tst(l["texto"] or "")
+                    if r.numero_proprio:
+                        r.numeros.add(r.numero_proprio)
+                        self.por_numero_proprio[r.numero_proprio].append(r)
                 r.uf = _uf_do_cabecalho(cab)
                 for d in r.numeros:
                     self.por_numero[d].append(r)
@@ -253,8 +284,14 @@ class IndiceCanonico:
 
     def candidatos(self, numero_digitos: str, *, tribunal: str | None = None,
                    uf: str | None = None) -> list[Registro]:
-        """Registros cujo CABEÇALHO traz este número, filtrados por tribunal/UF."""
+        """Registros indexados por numero, priorizando autos proprios do TST."""
         saida = list(self.por_numero.get(numero_digitos, ()))
+        # Um número dos autos próprios é evidência mais forte que um número
+        # incidental da ementa. Mantemos todos os registros que julgam os
+        # mesmos autos para o desempate posterior.
+        proprios = self.por_numero_proprio.get(numero_digitos, ())
+        if proprios and tribunal in (None, "TST"):
+            saida = list(proprios)
         if tribunal:
             saida = [r for r in saida if r.tribunal == tribunal] or saida
         if uf:
@@ -292,6 +329,8 @@ class IndiceCanonico:
             "normativos": len(self.normativos),
             "chaves_de_numero": len(self.por_numero),
             "chaves_ambiguas": len(ambiguos),
+            "tst_com_numero_proprio": sum(
+                r.numero_proprio is not None for r in acordaos if r.tribunal == "TST"),
             "por_tribunal": {k: {"total": v[0], "com_numero": v[1]}
                              for k, v in sorted(por_tribunal.items())},
         }
