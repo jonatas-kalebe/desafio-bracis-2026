@@ -1,130 +1,125 @@
 # Desafio BRACIS 2026 — detecção e verificação de citações jurídicas
 
 Solução para o Desafio 1 (Caça-Alucinações) do BRACIS/JusBrasil 2026. Para cada
-citação de um documento jurídico, o sistema precisa:
+citação de um documento jurídico, o sistema:
 
-1. localizar o trecho exato;
-2. classificá-lo como `real`, `inventada` ou `incompleta`;
-3. quando `real`, devolver o `id_canonico` na base congelada;
-4. atribuir uma confiança à predição.
+1. localiza o trecho exato;
+2. classifica como `real`, `inventada` ou `incompleta`;
+3. quando é `real`, devolve o `id_canonico` na base congelada (1.014 registros de
+   STF, STJ, TST, TSE e STM, mais leis e súmulas);
+4. dá uma confiança à predição.
 
-A métrica oficial (`kaggle_metric.py`) é macro-F1 por classe (casamento por
-IoU ≥ 0,5) × (1 − 0,5·τ) × (1 + 0,1·(1 − Brier)), em que τ é a fração de
-`inventada` prevista como `real`. A nota final é (N1 + 2·N2)/3, e o teto é
-1,1: F1 perfeito, τ = 0 e Brier 0. Com confiança 0,98 em tudo certo, a nota é
-1,09996.
+**Métrica oficial** (`kaggle_metric.py`):
 
-## Resultado (23/09/2026, release oficial **v2**)
-
-| Conjunto | Nota | Situação |
-| --- | ---: | --- |
-| 26 documentos oficiais (v2) | **1,09987** | desenvolvimento: todos já guiaram decisões |
-| cego_v1 (40 docs, moldes oficiais) | 1,0454 → 1,09996 | 1ª medição cega = **1,0454**; depois corrigido, gasto |
-| cego_v2 (40 docs, forma livre) | 0,8082 → 1,09996 | 1ª medição cega = **0,8082**; depois corrigido, gasto |
-| cego_v3 (40 docs, misto) | 1,0449 → 1,09996 | 1ª medição cega = **1,0449**; depois corrigido, gasto |
-| Testes automatizados | **164 aprovados** | todos com frases sintéticas |
-
-**Como ler a tabela.** Só a *primeira* medição de cada conjunto cego é uma
-estimativa honesta. Depois dela, os erros viram correções e o conjunto passa a
-ser de desenvolvimento. A melhor estimativa da nota oculta para a versão atual
-é, portanto, **≥ 1,045**: o último número cego (v3) é anterior às correções que
-ele mesmo motivou. τ ficou em **0** em todas as medições: nenhuma inventada foi
-carimbada como real.
-
-O cego_v2 é um teste de estresse. Os LLMs escreveram as citações do jeito
-deles, com o tribunal por extenso e âncoras de relator que o gabarito oficial
-não usa. Por isso ele mede robustez de estilo, não a distribuição oficial.
-
-## O que mudou em relação à versão de 22/09 (1,0837 no ajuste v1)
-
-- **Dados.** A pipeline lê a release oficial vigente (`dados_bracis/oficial_v2`)
-  via `solucao/caminhos.py`. A v2 tirou 2 registros da base, corrigiu o id de
-  uma citação TST e **removeu do gabarito as menções sem âncora** ("reiterados
-  precedentes do STJ", "artigo correspondente do CPC").
-- **Lacrado declarado gasto.** A metade `lacrado` já tinha sido medida (commits
-  f4dcff6/5e8ae8e) e usada para ranquear modelos, então não estimava nada. Os
-  26 documentos são desenvolvimento. Quem decide promoções é o conjunto cego
-  (`dados_bracis/`).
-- **Arquitetura = regras + índice canônico, CPU, determinística e sem pesos.**
-  A Laya e o detector neural não mudavam a predição final (ablação: mesma
-  nota). Estão em `experimentos/bracis_pipeline_neural.py`, fora da submissão.
-- **Política, não casos.** Cada erro virou uma regra geral com teste negativo
-  (`tests/test_politica_v2.py`, `test_politica_cego_v1/v2/v3.py`):
-  - referência genérica só é `incompleta` com âncora (tribunal + ano + relator),
-    e o nome do relator não engole a palavra seguinte;
-  - artigo sem lei identificável nunca é `real`: vira `incompleta` com
-    confiança baixa, e o artigo de lei fora da base é `inventada`;
-  - nome da lei é um sintagma de nome de lei, não "tudo até a vírgula";
-  - `Lei nº 13.105/2015` = CPC (número da lei identifica o código);
-  - OCR do nível 2 dentro da citação: `Fedcral`, `rclatoria`, `29O`, `3O2`,
-    `202l`, `Reclamaçao`, `-\n` de hifenização no CNJ;
-  - classes processuais dos 5 tribunais (CC, EREsp, RSE, AgR-AC, QO, SLS…);
-  - tribunal por extenso = sigla;
-  - número de autos: sigla grudada em protocolo e `OAB/UF nº` são distratores,
-    e um número de verdade tem ≥ 3 dígitos e não atravessa linha em branco;
-  - índice: número próprio só antes do corpo (fora do TST) e cadeia TST com
-    espaço (`TST-ED- RR-…`), com 198/198 acórdãos do TST com número próprio.
-
-## Como funciona
-
-```text
-texto ─► extrair.py ─► spans por família (identificada | normativa | genérica)
-        │   classes processuais, OCR, distratores (autos próprios, OAB, fls.)
-        ▼
-    pipeline.decidir
-        ├─ normativa ─► normativos.py (súmula / artigo+lei → 18 registros da base)
-        ├─ genérica  ─► incompleta
-        └─ identificada ─► indice_cabecalho.py (número PRÓPRIO de cada registro)
-                             1 candidato → real (id) · 0 → inventada · >1 → melhor pela classe
-        ▼
-    confiança por rota (0,98 estruturais; 0,65 ambíguas) ─► dedup ─► submissão
+```
+score_nivel = macroF1 × (1 − 0,5·τ) × (1 + 0,1·(1 − Brier))
+score_final = (N1 + 2·N2) / 3
 ```
 
-- `solucao/pipeline.py`: `prever_texto(texto, indice)` é a única função de
-  predição. Ela é medida, testada e usada pela submissão.
-- `solucao/diagnostico.py`: lista os erros residuais por tipo.
-- `solucao/gerar_submissao.py`: JSONs + `submission.csv`, que passa pelo
-  `score()` oficial.
+- O casamento de spans é por IoU ≥ 0,5.
+- τ é a fração de `inventada` prevista como `real`.
+- O teto é **1,1**: F1 = 1, τ = 0 e confiança 1,0 em todo acerto. O Brier não
+  tem corte.
+
+## Resultado (24/09/2026)
+
+| Conjunto | Nota do híbrido |
+| --- | ---: |
+| Submissão oficial (26 documentos, release v2), conferida pelo `score()` oficial | **1,1000** |
+| **cego_v5**: 60 docs, 472 citações, 276 acórdãos inéditos, **1ª e única medição** | **1,1000** (N1 e N2) |
+| cego_v4 (forma livre + ruído extremo), 1ª medição | 1,0831 |
+| cego_v1 / v2 / v3, 1ª medição | 1,0454 / 0,8082 / 1,0449 |
+| Testes automatizados | **223 aprovados** (+160 subtestes) |
+
+Os cegos são redigidos por LLM a partir de registros da base cuja identidade foi
+lida do cabeçalho e conferida por dígitos, e cada um é medido **uma vez**. Só essa
+primeira medição estima a nota oculta. Depois dela, os erros viram correções de
+política e o conjunto passa a ser de desenvolvimento. τ foi **0** em todas as
+medições: nenhuma inventada saiu como real.
+
+## Como funciona: híbrido regras + transformer + verificador
+
+```text
+texto ─┬─► REGRAS (solucao/extrair.py): no texto cru, numa cópia sem ruído de layout
+       │     e numa sem linha intrusa (mapa de offsets de volta ao original)
+       ├─► DETECTOR mmBERT, 2 cabeças (neural/detector.py)
+       │     cabeça A: vê as marcas das regras e conserta a borda
+       │     cabeça B: descobre sozinha, sem regra
+       ▼
+   ARBITRAGEM (neural/bracos.py): contenção > união > consenso A==B > regra > B
+       ▼
+   LAYA (neural/verificador.py): COMPLETA / INCOMPLETA / NAO_REF, com poda por apoio
+       ▼
+   ÍNDICE CANÔNICO (solucao/indice_cabecalho.py, classificar.py, normativos.py)
+       número próprio de cada registro, tribunal estrito, desempate pela CADEIA de
+       classes, leitura do número sob OCR; `real` SÓ com id
+       ▼
+   confiança por rota (snap ≥ 0,95 → 1,0; ambígua 0,65) ─► dedup ─► submissão
+```
+
+- **Cada membro no máximo sozinho, e o conjunto sobrevive à falha de um deles.**
+  O regime `sabotado` apaga ou corta 30% + 30% dos spans das regras; o
+  `sab_neural` faz o mesmo com o transformer. O híbrido continua em 1,1 em todos
+  os conjuntos da fase 1 mesmo com as regras sabotadas.
+- **Política, não casos.** Todo erro vira um mecanismo geral com teste sintético.
+  Nenhuma exceção é escrita por documento.
+
+### Robustez: degradações medidas
+
+Conjuntos de estresse gerados sobre registros verificados da base
+(`neural/ruido_v3.py`, `ruido_v4.py`, `estresse_v3.py`), a partir da literatura
+de pós-OCR e de extração de PDF:
+
+| Família | Exemplos | Híbrido |
+| --- | --- | ---: |
+| estresse v3: extração de PDF e OCR | homóglifos cirílicos, dígitos fullwidth, travessões, ligaduras, OCR a 5/15/30% de CER, rodapé ou linha de outra coluna no meio da citação, hifenização na classe, listas e prosa-armadilha | 0,935 → **1,090** |
+| estresse v4: conversão de documento | entidades HTML (`n&ordm;`), Markdown (`**REsp**`), form feed, ordinal sobrescrito, nota de rodapé | **1,098** (F1 1,000) |
+| cobertura | todos os registros da base em várias formas, com e sem ruído, mais vizinhas inventadas (1 dígito trocado, outro tribunal) | 1,098 / 1,094 |
+
+### Portão de regressão
+
+`python -m neural.portao --base cN --candidato cM`: uma versão nova só substitui a
+campeã se **nenhum** braço protegido piorar em **nenhum** conjunto. Os braços
+protegidos são regras, neural, cabeça A, híbrido, sabotado e sab_neural; os
+conjuntos são os 14 da tabela em `HANDOFF_2026-09-23.md`. A sabotagem é
+sorteada por span, então uma mudança num documento não mexe no sorteio dos
+outros. Como prova final, a submissão regerada pela campeã c12 sai **byte a
+byte igual** à anterior.
 
 ## Como reproduzir
 
-Python 3.12 com `numpy`, `pandas` e `pytest`, a partir de `bracis/`:
+Use Python 3.12 com `torch` e `transformers` para o híbrido; as regras rodam só
+com CPU. Rode a partir de `bracis/`:
 
 ```bash
 python -m pytest testes tests -q
-python -m solucao.pipeline --parte todos
-python -m solucao.gerar_submissao --txt <pasta_do_teste> --sem-medir
+python -m solucao.gerar_submissao                      # híbrido -> submission.csv + métrica oficial
+python -m solucao.gerar_submissao --braco regras       # só regras (CPU)
+python -m solucao.validar_submissao submission.csv     # formato Kaggle + score() oficial
+python -m neural.avaliar --rotulo cN --bracos regras,neural,cabeca_a,hibrido,sabotado,sab_neural
+python -m neural.portao --base c12 --candidato cN
 ```
 
-Os dados oficiais (v1 e v2) e as avaliações cegas ficam no monorepo privado,
-em `dados_bracis/`, com a origem de cada arquivo em
-`dados_bracis/PROVENIENCIA.md`:
-
-```bash
-python dados_bracis/avaliar_cego.py --versao v3
-python dados_bracis/gerar_cego.py montar --versao v3   # reproduz byte a byte
-```
+Os pesos (detector v3 e Laya v3, cerca de 1,2 GB cada) não vão para o git. Os
+sha256 deles estão em `neural/PESOS.json` e são conferidos na carga.
 
 ## Política de dados
 
-Base, gabarito, txt e métrica são insumos de terceiros (JusBrasil/BRACIS). Eles
-ficam versionados **só** no monorepo privado (`dados_bracis/`, `.db` via Git
-LFS). Este repositório publica código, testes e medidas agregadas. As cópias
-v1 antigas em `bracis/` (db, goldenset, txt) são legado e estão no
-`.gitignore`. `MANIFEST.json` guarda os hashes das duas releases.
+Base, gabarito, textos e métrica são insumos de terceiros (JusBrasil/BRACIS) e
+ficam **só** no monorepo privado (`dados_bracis/`, com a origem de cada arquivo
+em `PROVENIENCIA.md`). Este repositório publica código, testes e medidas
+agregadas. Também não publica a submissão pronta (`entregas/`) enquanto a
+competição estiver aberta.
 
-## Documentos históricos
+## Documentos
 
-`PLANO_1_1_ORGANICO.md`, `PESQUISA_FUSAO_PLATINUM.md`,
-`RESULTADO_REFINO_1_1_2026-09-22.md` e `RESULTADO_PILOTO_ORGANICO_2026-09-22.md`
-descrevem a fase neural de 22/09, com dados v1 e o lacrado ainda tratado como
-reservado. Ficam como registro, mas os números deles foram **superados** por
-esta página. A calibração 0,98 daquela fase foi escolhida olhando a auditoria
-do piloto (circular). Hoje ela se sustenta pelas taxas de acerto por rota nos
-conjuntos cegos.
+- `HANDOFF_2026-09-23.md`: estado completo, com a seção 0 de 24/09, a tabela
+  conjunto × braço, a política de decisão, o que foi tentado e reprovado e onde
+  ainda evoluir.
+- `PLANO_1_1_ORGANICO.md`, `PESQUISA_FUSAO_PLATINUM.md` e `RESULTADO_*_2026-09-22.md`:
+  histórico da fase de 22/09 (dados v1). Os números deles foram superados.
 
 ## Repositórios
 
-- Standalone: `github.com/jonatas-kalebe/desafio-bracis-2026` (só código).
+- Standalone (só código): `github.com/jonatas-kalebe/desafio-bracis-2026`
 - Monorepo privado: `github.com/jonatas-kalebe/tcc-recuperacao-de-casos-legais`
-  (`bracis/`, `dados_bracis/`, `experimentos/`).
