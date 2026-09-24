@@ -121,7 +121,8 @@ def _tribunal_citado(trecho: str, contexto: str) -> str | None:
     for t in _TRIBUNAIS:
         if t in plano:
             return t
-    return None
+    # Nome por extenso (`Superior Tribunal de Justiça`) — mesma referência.
+    return normativos.tribunal_citado(f"{trecho} {contexto}")
 
 
 def _uf_citada(trecho: str) -> str | None:
@@ -145,6 +146,10 @@ def classificar(
     # --- normas: súmula e dispositivo resolvem por regra própria -----------
     if span.familia == "normativa" or normativos.parece_normativo(span.trecho):
         ids, rota = normativos.resolver(span.trecho)
+        if rota == "dispositivo_sem_lei":
+            # Artigo sem lei identificável: existe referência, falta o diploma.
+            return Decisao(span.inicio, span.fim, span.trecho, "lei", "incompleta",
+                           None, CONFIANCA["norma_ambigua"], "norma:dispositivo_sem_lei:ambigua")
         if len(ids) == 1:
             return Decisao(span.inicio, span.fim, span.trecho, "lei", "real",
                            ids[0], CONFIANCA["norma_unica"], f"norma:{rota}:unica")
@@ -162,8 +167,12 @@ def classificar(
     # --- identificada: a cardinalidade decide ------------------------------
     chaves = _chaves_da_citacao(span.trecho)
     if not chaves:
-        return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
-                       "incompleta", None, CONFIANCA["sem_numero"], "sem_numero")
+        # OCR extremo pode esconder TODO o número atrás de letras (`n° B b.415`):
+        # a leitura agressiva é o último recurso antes de declarar "sem número".
+        from indice_cabecalho import chaves_agressivas
+        if not chaves_agressivas(span.trecho):
+            return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
+                           "incompleta", None, CONFIANCA["sem_numero"], "sem_numero")
 
     tribunal = _tribunal_citado(span.trecho, contexto)
     uf = _uf_citada(span.trecho)
@@ -172,6 +181,14 @@ def classificar(
         for r in indice.candidatos(chave, tribunal=tribunal, uf=uf):
             vistos.setdefault(r.id_canonico, r)
     cands = list(vistos.values())
+    if not cands:
+        # Recurso para OCR extremo (letra de OCR isolada na borda do número):
+        # só quando a leitura conservadora não achou nada, e só chave de 5+ dígitos.
+        from indice_cabecalho import chaves_agressivas
+        for chave in chaves_agressivas(span.trecho) - chaves:
+            for r in indice.candidatos(chave, tribunal=tribunal, uf=uf):
+                vistos.setdefault(r.id_canonico, r)
+        cands = list(vistos.values())
     if len(cands) == 1:
         return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
                        "real", cands[0].id_canonico, CONFIANCA["unico"], "numero:unico")
@@ -194,4 +211,8 @@ def classificar(
 
 
 def indice_padrao() -> IndiceCanonico:
-    return IndiceCanonico(AQUI / "desafio1_bracis.db").construir()
+    try:
+        from caminhos import banco
+    except ImportError:
+        from .caminhos import banco
+    return IndiceCanonico(banco()).construir()

@@ -89,16 +89,27 @@ def digitos(texto: str) -> str:
 #: `3400-05.2011.5.21.0009`. Sem preencher, esses números não batem com nada.
 #: Medido: eram **17 das 33 citações erradas**, todas `real` viradas
 #: `inventada` — o número existia na base e não era encontrado.
+#: O hífen também pode aparecer entre os campos: é a hifenização de fim de linha
+#: do nível 2 (`0600216-46.2020-\n.6.14.0022`, citação `real` do gabarito oficial).
+#: E a própria base traz espaço solto DENTRO de um campo (`Nº 1-19. 201
+#: 7.6.18.0021`, cabeçalho de acórdão do TSE): sem aceitá-lo, o registro ficava
+#: sem número no índice e a citação correta saía `inventada`.
+#: O sequencial também aparece com ponto de milhar (`7.000.821-57.2021.7.00.0000`).
+#: Vírgula no lugar de ponto entre campos (`78,2013`) também é ruído de OCR.
 _RX_CNJ_FLEX = re.compile(
-    r"(\d{1,7})[-\s]*(\d{2})[.\s]*(\d{4})[.\s]*(\d)[.\s]*(\d{2})[.\s]*(\d{4})"
+    r"(\d(?:[ .]?\d){0,6})[-\s]*(\d ?\d)[-.,\s]*(\d(?: ?\d){3})[-.,\s]*(\d)[-.,\s]*"
+    r"(\d ?\d)[-.,\s]*(\d(?: ?\d){3})"
 )
 
 # Nos acórdãos do TST a ementa pode vir antes da identificação dos autos.
 # A fórmula abaixo aponta para o processo JULGADO por este registro, ao
 # contrário dos muitos números de precedentes citados no voto.
 _RX_TST_VISTOS = re.compile(r"\bVistos,?\s+relatados\s+e\s+discutidos\b", re.I)
+#: A cadeia de classe vem com espaço solto em volta do hífen na própria base
+#: (`TST-ED- RR-84200-…`, `TST-AgR-E- ED-ED-RR-1660-…`); exigir a cadeia colada
+#: deixava 8 dos 198 acórdãos do TST sem número próprio.
 _RX_TST_AUTOS = re.compile(
-    r"\bTST\s*[-–]\s*[A-Za-z-]{1,30}\s*[-–]\s*"
+    r"\bTST\s*[-–]\s*(?:[A-Za-z]{1,6}\s*[-–]\s*){1,7}"
     r"\d{1,7}\s*[-–]\s*\d{2}[.\s]*\d{4}[.\s]*5[.\s]*\d{2}[.\s]*\d{4}",
     re.I,
 )
@@ -128,9 +139,62 @@ def _consertar_ocr_em_numero(texto: str) -> str:
             continue
         antes = texto[i - 1] if i else ""
         depois = texto[i + 1] if i + 1 < len(texto) else ""
-        if antes.isdigit() or depois.isdigit():
+        # `|` também é a barra lida torta (`567|SP`): só vale 1 entre dois dígitos.
+        if (c == "|" and antes.isdigit() and depois.isdigit()) or (
+                c != "|" and (antes.isdigit() or depois.isdigit())):
             saida[i] = _LETRA_POR_DIGITO[c]
     return "".join(saida)
+
+
+def consertar_ocr_agressivo(texto: str) -> str:
+    """Segunda passada, só como RECURSO (ver `classificar`): letra de OCR ISOLADA —
+    sem letra de um lado nem do outro — que encosta num dígito através de no máximo
+    um separador (`l.234`, `,S 67`, `2O13`). É o que o ruído extremo produz e a
+    passada conservadora não cobre. `/SP` fica intacto: o `S` encosta no `P`."""
+    sep = ".,-/| "
+    letras = {k: v for k, v in _LETRA_POR_DIGITO.items() if k != "|"}
+    s = texto
+    while True:
+        n, saida = len(s), list(s)
+
+        def digito_perto(j: int, passo: int) -> bool:
+            # dígito logo ali, ou depois de até 2 separadores (`l .2`, `S, 6`)
+            for _ in range(3):
+                if not 0 <= j < n:
+                    return False
+                if s[j].isdigit():
+                    return True
+                if s[j] not in sep:
+                    return False
+                j += passo
+            return False
+
+        i = 0
+        while i < n:
+            if s[i] not in letras:
+                i += 1
+                continue
+            j = i                            # sequência de letras de OCR (`Sb`, `lO`)
+            while j < n and s[j] in letras:
+                j += 1
+            isolada = not (i and s[i - 1].isalpha()) and not (j < n and s[j].isalpha())
+            if isolada and (digito_perto(i - 1, -1) or digito_perto(j, +1)):
+                for k in range(i, j):
+                    saida[k] = letras[s[k]]
+            i = j
+        novo = "".join(saida)
+        if novo == s:
+            return s
+        s = novo
+
+
+def chaves_agressivas(texto: str) -> set[str]:
+    """Chaves do número após a passada agressiva — só as de 5+ dígitos."""
+    v = consertar_ocr_agressivo(_consertar_ocr_em_numero(texto or ""))
+    if (c := chave_cnj(v)):
+        return {c}
+    d = digitos(v)
+    return {d} if len(d) >= 5 else set()
 
 
 def chave_cnj(texto: str) -> str | None:
@@ -138,7 +202,7 @@ def chave_cnj(texto: str) -> str | None:
     m = _RX_CNJ_FLEX.search(texto or "")
     if not m:
         return None
-    seq, dv, ano, jus, trib, org = m.groups()
+    seq, dv, ano, jus, trib, org = (g.replace(" ", "").replace(".", "") for g in m.groups())
     return f"{int(seq):07d}{dv}{ano}{jus}{trib}{org}"
 
 
@@ -165,6 +229,14 @@ def chaves_de_numero(texto: str) -> set[str]:
         d = digitos(v)
         if len(d) >= 4:
             chaves.add(d)
+        # O MAIOR aglomerado numérico também é chave: o OCR põe dígitos em
+        # palavras da classe (`AgInt n0s EDcl n0 AREsp 187b640` — o `0` de
+        # `n0s` grudava no número e o `real` virava `inventada`).
+        # Só quando o aglomerado é o GROSSO dos dígitos (>= 60%, 5+): num CNJ
+        # com OCR pesado o maior pedaço cru é `0005`, que casa com meio índice.
+        grupos = [digitos(g) for g in re.findall(r"\d(?:[\d.\-/]|\s(?=\d))*", v)]
+        if grupos and len(maior := max(grupos, key=len)) >= 5 and len(maior) >= 0.6 * len(d):
+            chaves.add(maior)
     return chaves
 
 
@@ -209,6 +281,24 @@ def _uf_do_cabecalho(cabecalho: str) -> str | None:
         if re.search(rf"\b{re.escape(nome)}\b", plano):
             return sigla
     return None
+
+
+#: Onde termina o CABEÇALHO e começa o corpo (ementa, relatório, voto,
+#: decisão). Medido na base v2 (23/09/2026): STF, STJ e STM trazem o marcador
+#: em 593 de 599 acórdãos, por volta dos 400-700 caracteres, e o número dos
+#: próprios autos vem sempre ANTES dele. Depois dele vêm os precedentes citados
+#: na ementa — que a janela fixa de 2.400 caracteres indexava como se fossem o
+#: número do próprio processo, ligando uma citação ao acórdão que a CITA.
+_RX_INICIO_CORPO = re.compile(
+    r"\bE\s?M\s?E\s?N\s?T\s?A\b|\bR\s?E\s?L\s?A\s?T\s?[ÓO]\s?R\s?I\s?O\b"
+    r"|\bVistos,?\s+relatados|\bDECIS[ÃA]O\s*:|\bV\s?O\s?T\s?O\b",
+    re.IGNORECASE)
+
+
+def cabecalho_proprio(inicio_do_texto: str) -> str | None:
+    """O trecho antes do corpo, ou ``None`` se não há marcador de corpo."""
+    m = _RX_INICIO_CORPO.search(inicio_do_texto)
+    return inicio_do_texto[:m.start()] if m and m.start() >= 30 else None
 
 
 def _numeros_do_cabecalho(cabecalho: str) -> set[str]:
@@ -263,13 +353,20 @@ class IndiceCanonico:
                 natureza=l["natureza"], tipo=l["tipo"], cabecalho=cab,
             )
             if r.natureza == "acordao":
-                r.numeros = _numeros_do_cabecalho(cab)
+                # Fora do TST (que tem extração própria abaixo), só o que vem
+                # ANTES do corpo identifica os autos. Sem marcador de corpo, ou
+                # sem número antes dele, volta à janela fixa — perder o vínculo
+                # custa mais que um candidato a mais.
+                proprio = cabecalho_proprio(cab) if r.tribunal != "TST" else None
+                r.numeros = _numeros_do_cabecalho(proprio) if proprio else set()
+                if not r.numeros:
+                    r.numeros = _numeros_do_cabecalho(cab)
                 if r.tribunal == "TST":
                     r.numero_proprio = numero_proprio_tst(l["texto"] or "")
                     if r.numero_proprio:
                         r.numeros.add(r.numero_proprio)
                         self.por_numero_proprio[r.numero_proprio].append(r)
-                r.uf = _uf_do_cabecalho(cab)
+                r.uf = (_uf_do_cabecalho(proprio) if proprio else None) or _uf_do_cabecalho(cab)
                 for d in r.numeros:
                     self.por_numero[d].append(r)
             else:

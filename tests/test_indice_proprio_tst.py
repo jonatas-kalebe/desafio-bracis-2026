@@ -28,13 +28,15 @@ class NumeroProprioTST(unittest.TestCase):
             "Segundo o precedente TST-AIRR-22222-22.2022.5.02.0002, decide-se."))
 
     def test_base_canonica_tem_proprios_sem_expandir_corpo_inteiro(self):
-        banco = SOLUCAO.parent / "desafio1_bracis.db"
+        from caminhos import banco as caminho_banco
+        banco = caminho_banco()
         if not banco.exists():
             self.skipTest("banco canonico ausente")
         indice = IndiceCanonico(banco).construir()
         tst = [r for r in indice.registros.values()
                if r.tribunal == "TST" and r.natureza == "acordao"]
-        self.assertEqual(len(tst), 200)
+        # v1: 200 acórdãos TST; v2 removeu dois (TST 2016, 7ª Turma).
+        self.assertIn(len(tst), (198, 200))
         self.assertGreaterEqual(sum(r.numero_proprio is not None for r in tst), 190)
         for r in tst:
             if r.numero_proprio:

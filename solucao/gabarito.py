@@ -22,6 +22,11 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent.parent
 
+try:
+    from caminhos import raiz_dados
+except ImportError:  # importado como pacote `solucao`
+    from .caminhos import raiz_dados
+
 
 @dataclass(frozen=True)
 class Citacao:
@@ -47,12 +52,14 @@ def desescapar(valor: str) -> str:
     return valor.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t")
 
 
-def texto_do_documento(documento_id: str, raiz: Path = AQUI) -> str:
+def texto_do_documento(documento_id: str, raiz: Path | None = None) -> str:
+    raiz = raiz or raiz_dados()
     return (raiz / "txt" / f"{documento_id}.txt").read_text(encoding="utf-8")
 
 
-def carregar(raiz: Path = AQUI, *, conferir: bool = True) -> list[Citacao]:
+def carregar(raiz: Path | None = None, *, conferir: bool = True) -> list[Citacao]:
     """Lê o gabarito e confere cada span contra o texto do documento."""
+    raiz = raiz or raiz_dados()
     linhas = list(csv.DictReader(
         (raiz / "goldenset.csv").open(encoding="utf-8")))
     cache: dict[str, str] = {}
@@ -82,7 +89,8 @@ def carregar(raiz: Path = AQUI, *, conferir: bool = True) -> list[Citacao]:
     return saida
 
 
-def documentos(raiz: Path = AQUI) -> list[str]:
+def documentos(raiz: Path | None = None) -> list[str]:
+    raiz = raiz or raiz_dados()
     return sorted(p.stem for p in (raiz / "txt").glob("*.txt"))
 
 

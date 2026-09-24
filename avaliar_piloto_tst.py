@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import laya  # noqa: E402
 import pandas as pd  # noqa: E402
-import scratch_executar_pipeline_bracis as P  # noqa: E402
+sys.path.insert(0, str(ROOT / "experimentos"))
+import bracis_pipeline_neural as P  # noqa: E402  (ex-scratch_executar_pipeline_bracis)
 
 
 class SemProposer:
@@ -28,7 +29,7 @@ def avaliar(dados: Path, com_v1: bool = False,
     if dados.stem == "auditoria" and not abrir_auditoria:
         raise ValueError("auditoria reservada; use --abrir-auditoria somente apos congelar o modelo")
     itens = [json.loads(l) for l in dados.read_text(encoding="utf-8").splitlines() if l]
-    indice = P.IndiceCanonico(ROOT / "bracis" / "desafio1_bracis.db").construir()
+    indice = P.IndiceCanonico(P.banco()).construir()
     agent = laya.load(str(ROOT / "artifacts" / "laya_melhor" / "modelo"))
     proposer = P.ProposerCustom(ROOT / "artifacts" / "v1_campeao") if com_v1 else SemProposer()
     stats = Counter()

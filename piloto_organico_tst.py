@@ -22,7 +22,11 @@ from indice_cabecalho import (  # noqa: E402
     IndiceCanonico, _RX_TST_AUTOS, _RX_TST_VISTOS, chaves_de_numero,
 )
 
-BASE = Path(__file__).resolve().parent / "desafio1_bracis.db"
+from caminhos import banco  # noqa: E402
+
+#: Base vigente (v2). O piloto_organico_tst/ commitado foi gerado da base v1
+#: (dados_bracis/oficial_v1) em 22/09/2026 — ver dados_bracis/PROVENIENCIA.md.
+BASE = banco()
 SEMENTE = 20260922
 CONTEXTOS = (
     "Na fundamentação, o colegiado examinou a jurisprudência pertinente. ",

@@ -44,7 +44,10 @@ ZONA_CABECALHO = 700
 _RX_DISTRATOR = re.compile(
     r"(?:processo|autos|protocolo|memorial|of[ií]cio|peti[cç][aã]o|"
     r"inscri[cç][aã]o|oab|fls?\.|folhas?|valor da causa|guia|"
-    r"c[oó]digo de barras)\s*(?:n?[º°o]?\.?)?\s*$",
+    r"c[oó]digo de barras)\s*(?:n?[º°o]?\.?)?\s*$"
+    # `OAB/RO nº 19.847`: a UF da seccional colada no rótulo parece classe
+    # (`RO` = Recurso Ordinário) e o número de inscrição viraria citação.
+    r"|\boab\s*[/-]\s*$",
     re.IGNORECASE)
 
 #: Classes processuais como aparecem nas citações. Ordem por comprimento no uso.
@@ -61,10 +64,26 @@ CLASSES = [
     "Mandado de Segurança", "Reclamação", "Apelação Criminal", "Apelação",
     "Embargos de Declaração", "Embargos Infringentes", "Agravo Regimental",
     "Agravo Interno", "Recurso de Revista", "Correição Parcial",
+    # Classes processuais dos cinco tribunais da base que faltavam (tabela de
+    # classes do CNJ/regimentos). Cada ausência fazia a citação sair só pelo
+    # número — span curto, IoU < 0,5, perdida E falso positivo.
+    "Embargos de Declaração Criminal", "Embargos Infringentes e de Nulidade",
+    "Embargos de Divergência", "Conflito de Competência",
+    "Recurso em Sentido Estrito", "Recurso Ordinário em Habeas Corpus",
+    "Recurso Especial Eleitoral", "Agravo em Recurso Extraordinário",
+    "Ação Cautelar", "Ação Penal", "Ação Direta de Inconstitucionalidade",
+    "Arguição de Descumprimento de Preceito Fundamental", "Revisão Criminal",
+    "Inquérito", "Petição", "Questão de Ordem", "Habeas Corpus Criminal",
+    "Recurso Extraordinário com Agravo", "Prestação de Contas",
+    "Ação Rescisória", "Agravo Interno Criminal", "Suspensão de Segurança",
+    "Recurso de Revista com Agravo", "Agravo de Instrumento em Recurso de Revista",
+    "Agravo em Recurso Especial Eleitoral", "Agravo",
     "AgR-REspe", "AgR-RESPE", "REspe", "RESPE", "AREsp", "AgREsp", "AgInt",
-    "AgRg", "AgARR", "EDcl", "RHC", "REsp", "RExt", "RMS", "RSE", "APL",
-    "Rcl", "RCL", "ARR", "RR", "ED", "EI", "HC", "MS", "RE", "AI", "AG",
-    "CP", "AR",
+    "EAREsp", "EREsp", "AREspEl", "AREspe", "AgRg", "AgARR", "AgIn", "AgR", "EDcl",
+    "AIRR", "RRAg", "SLS", "STA", "SS", "SL",
+    "RHC", "REsp", "RExt", "RMS", "RSE", "APL", "ARE", "ADI", "ADPF", "Inq",
+    "Pet", "RvC", "Rcl", "RCL", "ARR", "RR", "RO", "ED", "EI", "HC", "MS",
+    "RE", "AI", "AG", "CC", "AC", "AP", "QO", "CP", "AR",
 ]
 #: Abreviações com ponto que aparecem no nível 2. Cada uma custou uma citação
 #: perdida no goldenset: `Ag. Int. No 7001184-…`, `AgRg no H.C. N° 891369`,
@@ -86,16 +105,41 @@ def _flexivel(nome: str) -> str:
     também come acento.
     """
     fora = {" ": r"\s+"}
-    grupos = {"a": "[aAáÁãÃâÂ]", "e": "[eEéÉêÊ]", "i": "[iIíÍ]",
-              "o": "[oOóÓõÕôÔ]", "u": "[uUúÚ]", "c": "[cCçÇ]"}
+    # Além do acento, as trocas do OCR do nível 2 que o gabarito oficial mostra
+    # DENTRO de citações: `e`→`c` (`Fedcral`, `profcrido`, `dc`) e `i`→`l`
+    # (`Júnlor`). Sem elas, `Recurso em Habcas Corpus` perdia a classe.
+    grupos = {"a": "[aAáÁãÃâÂ]", "e": "[eEéÉêÊc]", "i": "[iIíÍl]",
+              "o": "[oOóÓõÕôÔ]", "u": "[uUúÚüÜ]", "c": "[cCçÇ]"}
     saida = []
     for ch in nome:
+        # A letra-base decide o grupo: `ã` de `Reclamação` precisa aceitar `a`
+        # (o OCR come o til: `Reclamaçao`), não só a si mesma.
+        base = unicodedata.normalize("NFD", ch)[0].lower()
         if ch in fora:
             saida.append(fora[ch])
-        elif ch.lower() in grupos:
-            saida.append(grupos[ch.lower()])
+        elif base in grupos:
+            saida.append(grupos[base])
         else:
             saida.append(re.escape(ch))
+    return "".join(saida)
+
+
+def _ocr_flex(nome: str) -> str:
+    """`_flexivel` + as trocas de CONSOANTE do OCR (`orieritação`, `Magria`,
+    `Trabalbo`, `Vincularite`): m↔rn, n→ri, h→b, e os dígitos `0`/`1` no lugar de
+    `o`/`i`. Só para palavras-âncora e nomes (tribunal, lei, relatoria) — nas
+    ~100 classes o custo da alternância não se paga."""
+    cons = {"m": "(?:[mM]|rn)", "n": "(?:[nN]|ri|rn)", "h": "[hHb]",
+            "o": "[oOóÓõÕôÔ0]", "i": "[iIíÍl1]"}
+    saida, i = [], 0
+    while i < len(nome):
+        if nome.startswith("rn", i):
+            saida.append("(?:rn|m)")
+            i += 2
+            continue
+        base = unicodedata.normalize("NFD", nome[i])[0].lower()
+        saida.append(cons.get(base) or _flexivel(nome[i]))
+        i += 1
     return "".join(saida)
 
 
@@ -117,14 +161,29 @@ _ALT_CLASSES = "|".join(sorted((_flexivel(c) for c in CLASSES),
 #: A primeira e a última posição continuam exigindo dígito ou letra
 #: confundível, nunca pontuação, para o span não vazar para a oração.
 _OCR_DIG = r"lIiOoSsgqBbZz"
-_NUM = rf"[\d{_OCR_DIG}][\d{_OCR_DIG}.\-\/\s]{{2,40}}[\d{_OCR_DIG}]"
+#: A última posição não pode ser uma letra seguida de outra letra: uma letra de
+#: OCR vale como dígito DENTRO do número (`21737l8`, `1.528.4S5`) ou colada no
+#: fim dele (`170076O`), mas `/SP`, `/BA`, `/SC` são UF. Sem este guarda o
+#: número terminava em `1.234.567/S`: a UF se perdia (e com ela a
+#: desambiguação por UF no índice) e a borda saía um caractere curta.
+#: Quebra de linha simples pode cair dentro do número (`5.02.\n0251`); linha em
+#: BRANCO não — é fim de parágrafo. Sem essa trava, `…0001.\n\nIII. CONCLUSÃO`
+#: virava número até o `III` (o `I` é letra de OCR).
+#: A vírgula colada entre dígitos é o ponto de milhar lido pelo OCR (`64,115`);
+#: com espaço depois (`REsp 123, 456`) continua sendo fronteira.
+_NUM = (rf"[\d{_OCR_DIG}](?:[\d{_OCR_DIG}.\-\/ \t\r]|,(?=\d)|\n(?![ \t\r]*\n)){{2,40}}"
+        rf"[\d{_OCR_DIG}](?![A-Za-zÀ-ÿ])")
 
 #: Citação com classe explícita.
 RX_COM_CLASSE = re.compile(
-    rf"\b(?:{_ALT_CLASSES}|{_ABREV_RUIDO})"
-    rf"(?:\s*(?:no|na|nos|nas|em|do|da)\s+(?:{_ALT_CLASSES}|{_ABREV_RUIDO}))*"
+    # `Segundo Agravo Regimental no …`: o STF numera os agravos sucessivos.
+    rf"\b(?:(?:Segund|Terceir|Quart)[oa]s?\s+)?(?:{_ALT_CLASSES}|{_ABREV_RUIDO})"
+    # Encadeamento por preposição (`AgInt no REsp`) ou por hífen, que é a
+    # grafia do TSE/STF (`AgR-AC`, `ED-AgR-REspe`, `AgR-RO`).
+    rf"(?:(?:\s*(?:no|na|nos|nas|em|do|da)\s+|\s*-\s*)(?:{_ALT_CLASSES}|{_ABREV_RUIDO}))*"
     rf"[\s\-]*(?:n?[º°oO]?\.?\s*)?({_NUM})"
-    rf"(?:\s*[-/(]\s*([A-Z]{{2}})\s*\)?)?",
+    # `|` é a barra lida torta pelo OCR (`64,115| ba`).
+    rf"(?:\s*[-/(|]\s*([A-Z]{{2}})\s*\)?)?",
     re.IGNORECASE)
 
 #: Identificador do TST, que vem colado: `TST-ED-E-ED-RR-41200-79.2011.5.21.0005`.
@@ -149,14 +208,34 @@ RX_CNJ = re.compile(
     r"\b\d{3,7}[-\s]*\d{2}[.\s]*\d{4}[-\s.]*\d[.\s]*\d{2}[.\s]*\d{3,4}"
     r"(?:\s*[-/]\s*[A-Z]{2})?")
 
+#: O tribunal pela sigla OU pelo nome por extenso. O gabarito oficial usa a
+#: sigla, mas a mesma citação escrita por extenso (`Súmula 443 do Superior
+#: Tribunal de Justiça`, `precedente do Superior Tribunal Militar de 2019…`) é a
+#: mesma referência — e cortá-la em `Súmula 443` perde o span por IoU.
+TRIBUNAIS_POR_EXTENSO = {
+    "Supremo Tribunal Federal": "STF", "Superior Tribunal de Justiça": "STJ",
+    "Tribunal Superior do Trabalho": "TST", "Tribunal Superior Eleitoral": "TSE",
+    "Superior Tribunal Militar": "STM",
+}
+_TRIBUNAL = ("(?:STF|STJ|TST|TSE|STM|"
+             + "|".join(_ocr_flex(n) for n in TRIBUNAIS_POR_EXTENSO) + ")")
+
 #: Súmula, com a confusão de OCR `5`↔`S` já embutida.
 RX_SUMULA = re.compile(
     # `Súm. 166 do TSE` e `5úmula 211 do STJ` estão no goldenset de nível 2:
     # a forma abreviada e o `S` virado `5` pelo OCR. Exigir a palavra inteira
     # e bem grafada perdia as duas.
-    r"\b(?:[S5][uú5]mula|S[uú5]m\.|Sum\.)\s*(?:Vinculante\s*)?"
-    r"(?:n?[º°o]?\.?\s*)?\d{1,4}"
-    r"(?:\s*d[oe]\s*(?:STF|STJ|TST|TSE|STM))?",
+    rf"\b(?:[S5][uú5]mula|S[uú5]m\.|Sum\.)\s*(?:{_ocr_flex('Vinculante')}\s*)?"
+    # OCR dentro do número da súmula (`Súmula 3O2`, `8S7`, `7g8`): sem isso o
+    # span parava em `Súmula 3` — IoU < 0,5, perdida E falso positivo.
+    r"(?:n?[º°o]?\.?\s*)?\d(?-i:[\dOIlSgBZ]){0,3}"
+    rf"(?:\s*d[oe]\s*{_TRIBUNAL})?"
+    # Forma por enunciado: `número 83 da Súmula do STJ`, `verbete nº 7 da
+    # Súmula Vinculante`.
+    r"|\b(?:enunciado|verbete|n[úu]mero)\s+(?:n[º°o]?\.?\s*)?\d{1,4}\s+da\s+"
+    rf"S[úu]mula(?:\s+Vinculante)?(?:\s+d[oe]\s+{_TRIBUNAL})?"
+    # `SV 10`: abreviação de Súmula Vinculante (maiúsculas, para não casar prosa).
+    r"|(?-i:\bS\.?\s?V\.?)\s*(?:n[º°o]?\.?\s*)?\d{1,3}\b",
     re.IGNORECASE)
 
 #: Tema de repercussão geral / repetitivo. Endereça o precedente tão bem
@@ -172,9 +251,39 @@ RX_TEMA = re.compile(
     r"(?:\s*/\s*(?:STF|STJ|TST|TSE|STM))?",
     re.IGNORECASE)
 
+#: Nome de lei, na forma em que é citado. Tolerante às trocas de OCR do nível 2
+#: (`Lel Complementar`, `Constituição Fedcral`) e à quebra de linha no meio do
+#: nome (`Código\nde Processo Penal`). O número da lei atravessa o ponto de
+#: milhar (`Lei nº 9.504/1997`).
+_PALAVRA_MAIUSC = r"[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ]+"
+#: Hifenização de fim de linha pode cair DENTRO do número (`10-\n.406/2002`).
+_NUM_LEI = r"(?:n[º°o]?\.?\s*)?\d(?:[\d.]|-[ \t]*\n\s*(?=[\d.]))*(?:\s*/\s*\d{2,4})?"
+_NOME_DE_LEI = (
+    r"(?:"
+    rf"(?:Decreto\s*-\s*)?L[eé][il1](?:\s+Complementar)?\s+{_NUM_LEI}"
+    rf"|Decreto(?:\s*-\s*L[eé][il1])?\s+{_NUM_LEI}"
+    rf"|Medida\s+Provis[óo]r[il1]a\s+{_NUM_LEI}"
+    r"|Emenda\s+Constitucional\s+(?:n[º°o]?\.?\s*)?\d+(?:\s*/\s*\d{2,4})?"
+    rf"|{_ocr_flex('Constituição')}(?:\s+(?:{_ocr_flex('Federal')}|{_ocr_flex('da República')}))?"
+    rf"|{_ocr_flex('Consolidação das Leis do Trabalho')}"
+    rf"|C[óo]d[il1]go(?:\s+(?:d[aeoc]s?\s+)?(?-i:{_PALAVRA_MAIUSC})){{1,4}}"
+    rf"|Estatuto(?:\s+(?:d[aeoc]s?\s+)?(?-i:{_PALAVRA_MAIUSC})){{1,4}}"
+    r"|Regimento\s+Interno\s+d[oa]\s+[A-Z]{2,4}"
+    rf"|{_ocr_flex('Carta Magna')}"
+    rf"|(?-i:LC)\s*{_NUM_LEI}"
+    # `CPC/2015`, `CC/2002`, `CF/88`: o ano do diploma faz parte do nome.
+    r"|(?-i:CF|CPC|CPP|CPM|CDC|CLT|CC|CE|CTN|ECA|LEP|CP|CTB|LINDB|RISTF|RISTJ)(?:/\d{2,4})?\b"
+    r")"
+)
+
 #: Artigo de lei, com o nome da lei quando vier logo depois.
 RX_ARTIGO = re.compile(
-    r"\bart(?:igo)?s?\.?\s*\d{1,3}(?:\.\d{3})*(?:\s*[º°o])?"
+    # Milhar com ou sem ponto: `art. 1.134` e `artigo 1323` (este era cortado
+    # em `artigo 132`, sem a lei — perdida E falso positivo).
+    # Letra de OCR só ENTRE dígitos (`artigo 8b4`): na ponta, `5o` é ordinal.
+    r"\bart(?:igo)?s?\.?\s*(?:\d{1,3}(?:\.\d{3})+|\d(?:\d|(?-i:[OIlSBbgZ])(?=\d)){0,3})(?:\s*[º°o])?"
+    # `caput` com ou sem vírgula depois (`art. 93, caput da Constituição`).
+    r"(?:\s*,?\s*caput\b)?"
     # `§ 1º-A` mora entre o artigo e a lei: `art. 896, § 1º-A, da CLT`
     r"(?:\s*,?\s*§+\s*\d{1,3}\s*[º°o]?(?:\s*-\s*[A-Z])?)?"
     r"(?:\s*,\s*(?:inciso\s*)?[IVXLC]+)?"
@@ -185,7 +294,10 @@ RX_ARTIGO = re.compile(
     # O nome da lei atravessa a quebra de linha: `art 312 do Código\nde
     # Processo Penal` era cortado em `art 312 do Código`, o que perdia a
     # citação por IoU e ainda entregava um `real` no lugar errado.
-    r"(?:\s*,?\s*d[aeo]s?\s+[^,;.]{2,60})?",
+    # O nome da lei é um SINTAGMA DE NOME DE LEI, não "qualquer coisa até a
+    # vírgula": com prosa sem pontuação logo depois (`art. 93 da CF estabelece
+    # parâmetros…`) a versão livre engolia a oração e perdia a citação por IoU.
+    rf"(?:\s*,?\s*d[aeoc]s?\s+{_NOME_DE_LEI})?",
     re.IGNORECASE)
 
 #: As formas genéricas — sem número, portanto nunca `real`.
@@ -195,37 +307,57 @@ RX_ARTIGO = re.compile(
 #: demais, IoU abaixo de 0,5, e a citação contava como perdida **e** como
 #: falso positivo. Nome próprio casa com maiúscula inicial ou caixa alta
 #: inteira, porque o corpus tem as duas (`Rosa Weber`, `CARLOS AUGUSTO`).
+#: `(?-i:…)`: o padrão que usa o nome roda com IGNORECASE, e sem o escopo a
+#: "maiúscula inicial" casava qualquer palavra — `Flávio\nDino e Súmula nº`
+#: engolia a súmula seguinte quando a prosa não punha vírgula depois do nome.
+#: Até 7 palavras (`Luiz Philippe Vieira De Mello Filho`); o separador cruza uma
+#: quebra de linha, nunca uma linha em BRANCO (`Rodrigues.\n\nIII. CONCLUSÃO`).
+_SEP_NOME = r"(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)"
 _NOME_PROPRIO = (
-    r"(?:[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*"
-    r"(?:\s+(?:d[aeo]s?\s+)?[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*){0,4})"
+    r"(?-i:(?:[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*"
+    rf"(?:{_SEP_NOME}(?:d[aeo]s?{_SEP_NOME})?[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][\wÀ-ÿ'’.]*){{0,6}}))"
 )
 
-#: O nome do tribunal por extenso, fechado. `[^.;]{0,45}` passava de
-#: `Superior Tribunal de Justiça` e continuava pela oração adiante.
-_TRIBUNAL_EXTENSO = (
-    r"(?:Supremo\s+Tribunal\s+Federal"
-    r"|Superior\s+Tribunal\s+(?:de\s+Justi[çc]a|Militar|do\s+Trabalho)"
-    r"|Tribunal\s+Superior\s+(?:do\s+Trabalho|Eleitoral)"
-    r"|tribunais\s+superiores)"
-)
-
+#: POLÍTICA DA REFERÊNCIA GENÉRICA (release oficial v2, 23/09/2026).
+#: Uma citação sem número só é `incompleta` quando traz uma ÂNCORA que aponta
+#: para um julgado específico: a relatoria (com ou sem ano) ou "classe de ANO,
+#: Rel.". No gabarito v2 todas as 15 incompletas genéricas do ajuste têm
+#: tribunal + ano + relator, e os organizadores REMOVERAM as menções sem âncora
+#: que o v1 anotava ("reiterados precedentes do Superior Tribunal de Justiça",
+#: "artigo correspondente do Código de Processo Civil"). Menção a precedentes em
+#: bloco, sem apontar um julgado, não é citação — nem pela sigla, nem por extenso.
+#: As duas alternativas que casavam essas menções foram copiadas do gabarito v1
+#: e viraram fonte de falso positivo; saíram.
+#: Âncoras tolerantes ao OCR do nível 2 (`rclatoria`, `precedcnte`, `Mln.`,
+#: `dc`), que o gabarito oficial mostra dentro das incompletas.
+_ANCORA_JULGADO = "|".join(_ocr_flex(p) for p in
+                           ("julgado", "julgamento", "precedente", "acórdão", "decisão",
+                            "entendimento", "orientação"))
+#: Quem relatou: `relatoria de`, `Rel. Min.`, `relator`, e as formas forenses
+#: `da lavra de` e `relatado(a) por`.
+_REL = (rf"(?:{_flexivel('relatoria')}|R{_flexivel('el')}\.?\s*M{_flexivel('in')}\.?"
+        rf"|{_flexivel('relator')}|{_flexivel('lavra')}|{_flexivel('relatad')}[oa]\s+por)"
+        # `relator o Ministro X`, `relatora a Min. Y`
+        rf"\s*(?:d[ec]\s+|[oa]\s+(?:{_ocr_flex('Ministr')}[oa]|Min\.)\s+)?")
+_ANO_OCR = rf"\d[\d{_OCR_DIG}]{{3}}"
 RX_GENERICA = re.compile(
     r"(?:"
-    r"(?:julgado|precedente|ac[óo]rd[ãa]o|decis[ãa]o|entendimento)\s+"
-    r"(?:d[oa]\s+)?(?:STF|STJ|TST|TSE|STM)[^.;]{0,90}?"
-    r"(?:relatoria|Rel\.?\s*Min\.?|relator)\s*(?:de\s+)?" + _NOME_PROPRIO +
+    # O ano pode vir antes do tribunal (`precedente de 2021 do TSE, da
+    # relatoria de…`): até 40 caracteres entre a âncora e o tribunal.
+    # Entre a âncora e o tribunal não cabe OUTRA âncora: vence a mais próxima
+    # (`entendimento fixado em entendimento do STM…` começa no segundo).
+    rf"(?:{_ANCORA_JULGADO})\s+(?:(?!{_ANCORA_JULGADO})[^.;]){{0,40}}?"
+    rf"(?:d[oa]\s+)?{_TRIBUNAL}[^.;]{{0,90}}?"
+    + _REL + _NOME_PROPRIO +
+    # Tribunal antes da âncora: `STJ, em precedente de 2025 da lavra de X`.
+    rf"|{_TRIBUNAL}\s*,\s*(?:em|no|num|numa)\s+(?:{_ANCORA_JULGADO})\s+[^.;]{{0,60}}?"
+    + _REL + _NOME_PROPRIO +
     r"|"
-    r"(?:" + _ALT_CLASSES + r")\s+(?:d[oa]\s+(?:STF|STJ|TST|TSE|STM)\s*,?\s*)?"
-    r"de\s+\d{4}\s*,\s*(?:Rel\.?\s*Min\.?|relatoria)\s*(?:de\s+)?" + _NOME_PROPRIO +
-    r"|"
-    r"artigo\s+correspondente\s+d[oa]\s+[^,;.\n]{3,60}"
-    r"|"
-    # `reiterados precedentes do Superior Tribunal de Justiça`: o desafio anota
-    # isto como `incompleta` — identifica um tribunal e uma tese, sem chegar a
-    # um julgado. O nome por extenso é obrigatório; a sigla sozinha
-    # ("precedentes do STJ") não aparece anotada.
-    r"(?:reiterados|sucessivos|in[úu]meros|diversos|v[áa]rios)\s+"
-    r"(?:precedentes|julgados|ac[óo]rd[ãa]os)\s+d[oa]s?\s+" + _TRIBUNAL_EXTENSO +
+    r"(?:" + _ALT_CLASSES + r")"
+    r"(?:(?:\s*(?:no|na|nos|nas|em|do|da)\s+|\s*-\s*)(?:" + _ALT_CLASSES + r"))*"
+    rf"\s+(?:d[oa]\s+{_TRIBUNAL}\s*,?\s*)?"
+    # `REsp de 2021, Rel.` ou `AgRg-AP do STF (2024), Rel.`
+    rf"(?:d[ec]\s+{_ANO_OCR}|\(\s*{_ANO_OCR}\s*\))\s*,\s*" + _REL + _NOME_PROPRIO +
     r")",
     re.IGNORECASE)
 
@@ -286,8 +418,26 @@ _ESPACOS_ESTRANHOS = str.maketrans({" ": " ", " ": " ", " ": " ",
 
 
 def extrair(texto: str) -> list[Span]:
-    """Todos os spans de citação do documento, sem sobreposição."""
-    original = texto
+    """Todos os spans de citação do documento, sem sobreposição.
+
+    Duas passadas: no texto como está e numa cópia sem ruído de LAYOUT
+    (`layout.sem_layout`: invisíveis, hifenização, letras espaçadas), com os
+    spans da cópia devolvidos ao original pelo mapa de offsets. Em texto sem
+    esse ruído a cópia é o próprio texto e a segunda passada não roda."""
+    try:
+        from layout import sem_layout
+    except ImportError:
+        from .layout import sem_layout
+
+    achados = _extrair_em(texto, texto, list(range(len(texto))))
+    copia, mapa = sem_layout(texto)
+    if copia != texto:
+        achados += _extrair_em(copia, texto, mapa)
+    return _mesclar(achados)
+
+
+def _extrair_em(texto: str, original: str, mapa: list[int]) -> list[Span]:
+    """Os padrões sobre `texto`; spans em coordenadas de `original` via `mapa`."""
     texto = texto.translate(_ESPACOS_ESTRANHOS)
     achados: list[Span] = []
 
@@ -303,6 +453,7 @@ def extrair(texto: str) -> list[Span]:
         # `trecho` sai do texto ORIGINAL: o validador do desafio confere
         # `texto[inicio:fim] == trecho`, e entregar a versão normalizada
         # reprovaria a submissão inteira por um espaço.
+        i, f = mapa[i], mapa[f - 1] + 1
         achados.append(Span(i, f, original[i:f], familia))
 
     for m in RX_GENERICA.finditer(texto):
@@ -323,12 +474,28 @@ def extrair(texto: str) -> list[Span]:
         # IoU — uma citação perdida e um falso positivo, do mesmo trecho.
         juntar(m, "identificada")
     for m in RX_COM_CLASSE.finditer(texto):
+        # As letras de OCR aceitas dentro do número (`s`, `o`, `b`, `l`…) também
+        # formam palavras: `recurso de revista sob o` casava como número. Um
+        # identificador tem de ter dígitos de verdade — no mínimo três.
+        if sum(c.isdigit() for c in m.group(1)) < 3:
+            continue
+        # Sigla GRUDADA num número anterior (`Protocolo nº 2025.MS.001177`,
+        # `SEI 2024-RR-0042`) é pedaço de identificador administrativo, não o
+        # começo de uma citação.
+        antes = texto[max(0, m.start() - 2):m.start()]
+        if antes[-1:].isdigit() or (antes[-1:] in (".", "-", "/") and antes[:1].isdigit()):
+            continue
+        # `Inquérito nº 3.301/2023`: número com ANO depois da barra é o inquérito
+        # policial/administrativo (numeração por ano), não o `Inq 4.781/DF` do STF.
+        if (re.match(r"inq", _sem_acento(m.group(0)), re.I)
+                and re.search(r"/\s*(?:19|20)\d{2}\s*$", m.group(1))):
+            continue
         if not _e_distrator(texto, m.start()):
             juntar(m, "identificada")
     for m in RX_CNJ.finditer(texto):
         # CNJ no cabeçalho é o número dos autos do próprio documento.
-        if m.start() < ZONA_CABECALHO or _e_distrator(texto, m.start()):
+        if mapa[m.start()] < ZONA_CABECALHO or _e_distrator(texto, m.start()):
             continue
         juntar(m, "identificada")
 
-    return _mesclar(achados)
+    return achados

@@ -15,7 +15,8 @@ import laya
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import scratch_executar_pipeline_bracis as P  # noqa: E402
+sys.path.insert(0, str(ROOT / "experimentos"))
+import bracis_pipeline_neural as P  # noqa: E402  (ex-scratch_executar_pipeline_bracis)
 
 
 class SemProposer:
@@ -24,7 +25,7 @@ class SemProposer:
 
 
 def main() -> None:
-    indice = P.IndiceCanonico(str(ROOT / "bracis/desafio1_bracis.db")).construir()
+    indice = P.IndiceCanonico(P.banco()).construir()
     agent = laya.load(str(ROOT / "artifacts/laya_melhor/modelo"))
     pred, _ = P.executar_pipeline(SemProposer(), agent, indice)
 

@@ -14,7 +14,8 @@ import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import scratch_executar_pipeline_bracis as P  # noqa: E402
+sys.path.insert(0, str(ROOT / "experimentos"))
+import bracis_pipeline_neural as P  # noqa: E402  (ex-scratch_executar_pipeline_bracis)
 from gliner_paranoico.ensemble_borda import ProposerBorda  # noqa: E402
 
 
@@ -28,7 +29,7 @@ def main():
         ROOT / "dataset_brasileiro/derivado/tagger/dataset/gold_externo_dev.parquet",
         columns=["doc_id", "texto", "spans_json", "verificado"]).to_pylist()
     rows = [r for r in rows if r["verificado"]][:20]
-    indice = P.IndiceCanonico(ROOT / "bracis/desafio1_bracis.db").construir()
+    indice = P.IndiceCanonico(P.banco()).construir()
     agent = laya.load(str(ROOT / "artifacts/laya_melhor/modelo"))
     duo = ProposerBorda(ROOT / "artifacts/v1_campeao",
                        ROOT / "artifacts/a_borda_mista_4060")

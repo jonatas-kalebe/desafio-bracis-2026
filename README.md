@@ -1,270 +1,130 @@
 # Desafio BRACIS 2026 — detecção e verificação de citações jurídicas
 
-Solução para o Desafio 1 do BRACIS/JusBrasil 2026. O sistema recebe um
-acórdão e uma base canônica congelada com 1.016 registros. Para cada citação,
-precisa:
+Solução para o Desafio 1 (Caça-Alucinações) do BRACIS/JusBrasil 2026. Para cada
+citação de um documento jurídico, o sistema precisa:
 
-1. localizar o trecho exato no documento;
+1. localizar o trecho exato;
 2. classificá-lo como `real`, `inventada` ou `incompleta`;
-3. quando for `real`, devolver o `id_canonico` correto;
-4. atribuir uma confiança à decisão final.
+3. quando `real`, devolver o `id_canonico` na base congelada;
+4. atribuir uma confiança à predição.
 
-A métrica combina macro-F1 por classe, casamento de spans por IoU ≥ 0,5,
-penalidade para o erro grave `inventada → real` e bônus de calibração por
-Brier score. Por isso, detectar o texto não basta: borda, classe, vínculo
-canônico e confiança precisam estar corretos ao mesmo tempo.
+A métrica oficial (`kaggle_metric.py`) é macro-F1 por classe (casamento por
+IoU ≥ 0,5) × (1 − 0,5·τ) × (1 + 0,1·(1 − Brier)), em que τ é a fração de
+`inventada` prevista como `real`. A nota final é (N1 + 2·N2)/3, e o teto é
+1,1: F1 perfeito, τ = 0 e Brier 0. Com confiança 0,98 em tudo certo, a nota é
+1,09996.
 
-## Resultado atual
+## Resultado (23/09/2026, release oficial **v2**)
 
-Última rodada consolidada em 22/09/2026:
-
-| Avaliação | Resultado | Observação |
+| Conjunto | Nota | Situação |
 | --- | ---: | --- |
-| BRACIS, 13 documentos da metade de ajuste | **1,0837** | antes da calibração: 1,0686 |
-| Nível 1 do ajuste | **1,1000** | macro-F1 1,0000; τ = 0 |
-| Nível 2 do ajuste | **1,0756** | macro-F1 0,9794; τ = 0 |
-| Auditoria externa reservada | **1,09996** | 156/156 decisões corretas em 52 documentos |
-| Piloto externo completo | **1.680/1.680** decisões corretas | 560 documentos, 170 processos-fonte |
-| Detector em spans humanos externos | **89/98** | modelo-base: 14/98; união: 90/98 |
-| Testes automatizados | **117 aprovados** | extração, OCR, índice, fusão e calibração |
+| 26 documentos oficiais (v2) | **1,09987** | desenvolvimento: todos já guiaram decisões |
+| cego_v1 (40 docs, moldes oficiais) | 1,0454 → 1,09996 | 1ª medição cega = **1,0454**; depois corrigido, gasto |
+| cego_v2 (40 docs, forma livre) | 0,8082 → 1,09996 | 1ª medição cega = **0,8082**; depois corrigido, gasto |
+| cego_v3 (40 docs, misto) | 1,0449 → 1,09996 | 1ª medição cega = **1,0449**; depois corrigido, gasto |
+| Testes automatizados | **164 aprovados** | todos com frases sintéticas |
 
-A metade BRACIS lacrada não foi aberta durante esse refino. Os números BRACIS
-acima são de desenvolvimento e não devem ser apresentados como estimativa
-cega de generalização.
+**Como ler a tabela.** Só a *primeira* medição de cada conjunto cego é uma
+estimativa honesta. Depois dela, os erros viram correções e o conjunto passa a
+ser de desenvolvimento. A melhor estimativa da nota oculta para a versão atual
+é, portanto, **≥ 1,045**: o último número cego (v3) é anterior às correções que
+ele mesmo motivou. τ ficou em **0** em todas as medições: nenhuma inventada foi
+carimbada como real.
 
-Os relatórios completos estão em:
+O cego_v2 é um teste de estresse. Os LLMs escreveram as citações do jeito
+deles, com o tribunal por extenso e âncoras de relator que o gabarito oficial
+não usa. Por isso ele mede robustez de estilo, não a distribuição oficial.
 
-- `RESULTADO_REFINO_1_1_2026-09-22.md`;
-- `RESULTADO_PILOTO_ORGANICO_2026-09-22.md`;
-- `PESQUISA_FUSAO_PLATINUM.md`;
-- `PLANO_1_1_ORGANICO.md`;
-- `medidas/pipeline_calibrada_ajuste_20260922.json`;
-- `medidas/piloto_auditoria_calibrada_20260922.json`.
+## O que mudou em relação à versão de 22/09 (1,0837 no ajuste v1)
 
-## Como a solução funciona
+- **Dados.** A pipeline lê a release oficial vigente (`dados_bracis/oficial_v2`)
+  via `solucao/caminhos.py`. A v2 tirou 2 registros da base, corrigiu o id de
+  uma citação TST e **removeu do gabarito as menções sem âncora** ("reiterados
+  precedentes do STJ", "artigo correspondente do CPC").
+- **Lacrado declarado gasto.** A metade `lacrado` já tinha sido medida (commits
+  f4dcff6/5e8ae8e) e usada para ranquear modelos, então não estimava nada. Os
+  26 documentos são desenvolvimento. Quem decide promoções é o conjunto cego
+  (`dados_bracis/`).
+- **Arquitetura = regras + índice canônico, CPU, determinística e sem pesos.**
+  A Laya e o detector neural não mudavam a predição final (ablação: mesma
+  nota). Estão em `experimentos/bracis_pipeline_neural.py`, fora da submissão.
+- **Política, não casos.** Cada erro virou uma regra geral com teste negativo
+  (`tests/test_politica_v2.py`, `test_politica_cego_v1/v2/v3.py`):
+  - referência genérica só é `incompleta` com âncora (tribunal + ano + relator),
+    e o nome do relator não engole a palavra seguinte;
+  - artigo sem lei identificável nunca é `real`: vira `incompleta` com
+    confiança baixa, e o artigo de lei fora da base é `inventada`;
+  - nome da lei é um sintagma de nome de lei, não "tudo até a vírgula";
+  - `Lei nº 13.105/2015` = CPC (número da lei identifica o código);
+  - OCR do nível 2 dentro da citação: `Fedcral`, `rclatoria`, `29O`, `3O2`,
+    `202l`, `Reclamaçao`, `-\n` de hifenização no CNJ;
+  - classes processuais dos 5 tribunais (CC, EREsp, RSE, AgR-AC, QO, SLS…);
+  - tribunal por extenso = sigla;
+  - número de autos: sigla grudada em protocolo e `OAB/UF nº` são distratores,
+    e um número de verdade tem ≥ 3 dígitos e não atravessa linha em branco;
+  - índice: número próprio só antes do corpo (fora do TST) e cadeia TST com
+    espaço (`TST-ED- RR-…`), com 198/198 acórdãos do TST com número próprio.
 
-A arquitetura é híbrida. Regras de alta precisão e um índice canônico fazem o
-trabalho determinístico; modelos neurais são usados como proponentes e
-verificadores, sempre atrás de uma política conservadora de fusão.
+## Como funciona
 
 ```text
-texto do acórdão
-      │
-      ├── regras jurídicas ───────────────┐
-      │                                   │
-      └── detector neural de candidatos ──┤
-                                          ▼
-                                  fusão ancorada
-                                          │
-                                          ▼
-                                verificador de referência
-                                          │
-                                          ▼
-                                  índice canônico
-                                          │
-                                          ▼
-                         classe + ID + confiança calibrada
+texto ─► extrair.py ─► spans por família (identificada | normativa | genérica)
+        │   classes processuais, OCR, distratores (autos próprios, OAB, fls.)
+        ▼
+    pipeline.decidir
+        ├─ normativa ─► normativos.py (súmula / artigo+lei → 18 registros da base)
+        ├─ genérica  ─► incompleta
+        └─ identificada ─► indice_cabecalho.py (número PRÓPRIO de cada registro)
+                             1 candidato → real (id) · 0 → inventada · >1 → melhor pela classe
+        ▼
+    confiança por rota (0,98 estruturais; 0,65 ambíguas) ─► dedup ─► submissão
 ```
 
-### 1. Extração por famílias
-
-`solucao/extrair.py` separa as citações em três famílias:
-
-- **identificada**: possui número ou identificador, como
-  `REsp 607.930/DF` ou `TST-AIRR-25823-78.2015.5.24.0091`;
-- **normativa**: artigo, lei, súmula ou tema;
-- **genérica**: fala de julgado ou jurisprudência sem fornecer número
-  suficiente, sendo normalmente `incompleta`.
-
-O extrator trata espaços não separáveis, quebras de linha dentro do número,
-sequenciais CNJ curtos e confusões comuns de OCR (`O/0`, `l/1`, `S/5`). Ele
-também remove distratores como número dos próprios autos, OAB, folhas, datas e
-valores monetários.
-
-### 2. Índice canônico: ser o processo não é apenas mencioná-lo
-
-`solucao/indice_cabecalho.py` constrói um índice em memória a partir da base
-congelada. O número próprio do processo é extraído do cabeçalho ou da fórmula
-jurídica que identifica os autos. Isso evita um erro importante: um acórdão
-pode mencionar dezenas de processos no voto, mas essas menções não tornam o
-acórdão o registro canônico daqueles processos.
-
-Os números são normalizados para chaves de dígitos. CNJs mantêm sua estrutura
-de 20 dígitos, inclusive quando o sequencial aparece sem zeros à esquerda ou
-partido por quebra de linha.
-
-### 3. Classificação e vínculo
-
-`solucao/classificar.py` consulta o índice:
-
-- um alvo único confirmado → `real` com `id_canonico`;
-- nenhum alvo para uma referência completa → `inventada`;
-- referência sem informação suficiente → `incompleta`;
-- vários alvos → rota ambígua, com confiança conservadora e desempate por
-  compatibilidade textual.
-
-Normas são resolvidas separadamente por `solucao/normativos.py`. Nenhuma rota
-de produção declara `real` apenas porque o texto “parece jurídico”; é preciso
-evidência no banco. Essa restrição manteve `τ = 0` nas avaliações atuais.
-
-### 4. Detector neural de bordas
-
-O detector original tinha bom comportamento no ruído sintético, mas recuperava
-apenas 14 de 98 citações do ouro humano externo com IoU ≥ 0,5. A análise mostrou
-que as anotações humanas frequentemente incluem classe, número, relator,
-turma e data no mesmo span.
-
-Foi treinado um especialista de bordas com exemplos humanos externos e exemplos
-jurídicos ruidosos. Resultado:
-
-- especialista: 89/98;
-- união dos detectores: 90/98;
-- borda exata: 47/98;
-- preservação de recall alto em OCR, truncamento e quebra de layout;
-- zero candidatos nos negativos da avaliação exportada.
-
-O especialista não substitui sozinho o detector geral. A integração usa
-**fusão ancorada**: ele pode ampliar uma referência já sustentada por regras ou
-evidência canônica, mas não injeta livremente candidatos na saída final.
-
-### 5. Verificação e fusão ancorada
-
-O verificador recebe o candidato marcado no contexto e decide entre
-`COMPLETA`, `INCOMPLETA` e `NAO_REF`. Depois disso, o índice decide existência
-e vínculo; o modelo não é usado para “adivinhar” se um registro existe.
-
-A fusão ancorada também bloqueia números dos próprios autos e novidades
-neurais sem prova canônica. No ajuste, o detector especializado melhorou as
-bordas externas sem alterar a nota final e sem criar regressão. Por isso ele
-permanece experimental até demonstrar ganho de classe/ID na pipeline inteira.
-
-### 6. Calibração final
-
-A confiança deve representar a probabilidade de a **predição completa** estar
-correta: span, classe e ID. Ela não é simplesmente a probabilidade emitida
-pelo verificador.
-
-As rotas estruturais foram calibradas em 0,98 depois de 1.680 decisões corretas
-em 560 documentos sintéticos externos, separados por 170 processos-fonte.
-Rotas ambíguas preservam a confiança conservadora anterior. Essa mudança levou
-o ajuste de 1,0686 para 1,0837 sem alterar F1 ou τ.
-
-## Protocolo experimental
-
-Os 26 documentos BRACIS foram divididos por documento:
-
-- 13 em `ajuste`, usados para diagnóstico;
-- 13 na metade `lacrado`, reservados para uma única avaliação final.
-
-A partição está em `particao_ajuste_lacrado.json`. O lacre e seus hashes estão
-em `congelamento.json`. A abertura é controlada por
-`solucao/abrir_lacrado.py`, que verifica alterações, estado do Git e registros
-anteriores de abertura.
-
-O conjunto externo foi separado por processo de origem antes da geração de
-variantes, impedindo que exemplos irmãos atravessem treino, desenvolvimento e
-auditoria:
-
-- treino: 110 fontes, 440 documentos;
-- desenvolvimento: 34 fontes, 68 documentos;
-- auditoria: 26 fontes, 52 documentos.
-
-Os documentos BRACIS e seu gabarito não foram usados para gerar esses exemplos.
-
-## Por que a nota total ainda não é 1,1 no ajuste
-
-Restam dois erros de nível 2:
-
-1. **Vínculo canônico contraditório**: o ouro de
-   `TST-AgARR-25823-78.2015.5.24.0091` aponta para um registro cujo processo
-   próprio é outro. O número citado pertence como autos próprios a outro
-   registro da base. Uma exceção para escolher o ID do ouro seria memorização.
-2. **Política inconsistente para referência genérica**: o trecho
-   `reiterados precedentes do Superior Tribunal de Justiça` é anotado como
-   `incompleta` em um documento e não é anotado em outro contexto equivalente.
-
-Com os dois erros preservados, elevar confiança até 0,99 praticamente não muda
-o teto: a nota fica em aproximadamente 1,0838. Atingir 1,1 no ajuste exigiria
-F1 perfeito e confiança quase perfeita, o que neste caso implicaria codificar
-as duas inconsistências. O projeto deliberadamente não faz isso.
+- `solucao/pipeline.py`: `prever_texto(texto, indice)` é a única função de
+  predição. Ela é medida, testada e usada pela submissão.
+- `solucao/diagnostico.py`: lista os erros residuais por tipo.
+- `solucao/gerar_submissao.py`: JSONs + `submission.csv`, que passa pelo
+  `score()` oficial.
 
 ## Como reproduzir
 
-### Solução determinística e testes independentes
-
-Requer Python 3.12, `numpy`, `pandas` e `pytest`:
+Python 3.12 com `numpy`, `pandas` e `pytest`, a partir de `bracis/`:
 
 ```bash
-python -m pytest testes -q
-python -m solucao.gerar_submissao --saida entregas/
-python -m solucao.avaliar_spans
-python -m solucao.erros --clusters --parte ajuste
-python -m solucao.abrir_lacrado
+python -m pytest testes tests -q
+python -m solucao.pipeline --parte todos
+python -m solucao.gerar_submissao --txt <pasta_do_teste> --sem-medir
 ```
 
-### Piloto externo
-
-Com a base canônica disponível localmente:
+Os dados oficiais (v1 e v2) e as avaliações cegas ficam no monorepo privado,
+em `dados_bracis/`, com a origem de cada arquivo em
+`dados_bracis/PROVENIENCIA.md`:
 
 ```bash
-python piloto_organico_tst.py --saida piloto_organico_tst_v2
-python avaliar_piloto_tst.py --dados piloto_organico_tst_v2/dev.jsonl
-```
-
-Os scripts Platinum de detector, Laya e fusão usam componentes e pesos do
-repositório de pesquisa principal. Os checkpoints são grandes e não são
-redistribuídos neste repositório. A solução determinística em `solucao/`
-continua executável sem esses modelos.
-
-## Estrutura do repositório
-
-```text
-.
-├── README.md
-├── MANIFEST.json
-├── particao_ajuste_lacrado.json
-├── congelamento.json
-├── PLANO_1_1_ORGANICO.md
-├── PESQUISA_FUSAO_PLATINUM.md
-├── RESULTADO_PILOTO_ORGANICO_2026-09-22.md
-├── RESULTADO_REFINO_1_1_2026-09-22.md
-├── piloto_organico_tst.py
-├── avaliar_piloto_tst.py
-├── diagnosticar_pipeline_ajuste.py
-├── medidas/
-├── solucao/
-│   ├── extrair.py
-│   ├── classificar.py
-│   ├── indice_cabecalho.py
-│   ├── normativos.py
-│   ├── gerar_submissao.py
-│   ├── erros.py
-│   └── abrir_lacrado.py
-├── testes/          # suíte determinística original
-└── tests/           # regressões do piloto, OCR, fusão e calibração
+python dados_bracis/avaliar_cego.py --versao v3
+python dados_bracis/gerar_cego.py montar --versao v3   # reproduz byte a byte
 ```
 
 ## Política de dados
 
-Os seguintes arquivos são insumos de terceiros e não são publicados:
+Base, gabarito, txt e métrica são insumos de terceiros (JusBrasil/BRACIS). Eles
+ficam versionados **só** no monorepo privado (`dados_bracis/`, `.db` via Git
+LFS). Este repositório publica código, testes e medidas agregadas. As cópias
+v1 antigas em `bracis/` (db, goldenset, txt) são legado e estão no
+`.gitignore`. `MANIFEST.json` guarda os hashes das duas releases.
 
-- `desafio1_bracis.db`;
-- `goldenset.csv`;
-- `txt/*.txt`;
-- métrica e arquivos oficiais do desafio;
-- pesos, checkpoints e caches neurais.
+## Documentos históricos
 
-O `.gitignore` impede sua inclusão. `MANIFEST.json` mantém os hashes necessários
-para verificar os insumos localmente. O repositório publica código, testes,
-protocolos, manifestos e métricas agregadas, não o conteúdo protegido.
+`PLANO_1_1_ORGANICO.md`, `PESQUISA_FUSAO_PLATINUM.md`,
+`RESULTADO_REFINO_1_1_2026-09-22.md` e `RESULTADO_PILOTO_ORGANICO_2026-09-22.md`
+descrevem a fase neural de 22/09, com dados v1 e o lacrado ainda tratado como
+reservado. Ficam como registro, mas os números deles foram **superados** por
+esta página. A calibração 0,98 daquela fase foi escolhida olhando a auditoria
+do piloto (circular). Hoje ela se sustenta pelas taxas de acerto por rota nos
+conjuntos cegos.
 
-## Histórico e repositórios
+## Repositórios
 
-- Repositório independente:
-  `github.com/jonatas-kalebe/desafio-bracis-2026`, branch `main`.
-- Projeto de pesquisa completo:
-  `github.com/jonatas-kalebe/tcc-recuperacao-de-casos-legais`, pasta `bracis/`.
-
-O histórico anterior à separação foi preservado no branch independente. A
-publicação é feita a partir da árvore versionada de `bracis/`, sem enviar os
-artefatos locais ignorados.
+- Standalone: `github.com/jonatas-kalebe/desafio-bracis-2026` (só código).
+- Monorepo privado: `github.com/jonatas-kalebe/tcc-recuperacao-de-casos-legais`
+  (`bracis/`, `dados_bracis/`, `experimentos/`).

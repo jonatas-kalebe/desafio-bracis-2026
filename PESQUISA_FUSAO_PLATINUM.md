@@ -1,3 +1,5 @@
+> **HISTÓRICO (22/09/2026) — superado.** Fase neural, dados oficiais v1 e lacrado ainda tratado como reservado. Os números abaixo não valem para a versão atual; ver README.md (23/09/2026) e dados_bracis/PROVENIENCIA.md.
+
 # Experimento de fusao da Platinum (22/09/2026)
 
 ## Resultado reproduzido

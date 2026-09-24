@@ -65,17 +65,34 @@ DISPOSITIVOS: dict[int, tuple[str, str]] = {
 
 #: Como cada lei é escrita nas citações. Ordem importa: o casamento é pelo
 #: padrão mais longo primeiro, senão "CP" casaria dentro de "CPC".
+def _ocr(literal: str) -> str:
+    """Palavra minúscula sem acento -> padrão tolerante às trocas de OCR do
+    nível 2 que o gabarito oficial mostra (`Fedcral`, `Júnlor`, `Lel`)."""
+    # Consoantes (m↔rn, n→ri, h→b) são as trocas do ruído de OCR: `Vincularite`, `Magria`.
+    return "".join({"e": "[ec]", "i": "[il1]", "o": "[o0]", " ": r"\s*",
+                    "m": "(?:m|rn)", "n": "(?:n|ri|rn)", "h": "[hb]"}.get(c, c)
+                   for c in literal)
+
+
+def _lei_numero(numero: str) -> str:
+    """`Lei nº 13.105/2015`, `Decreto-Lei 5.452/43`: o número identifica o código."""
+    n = numero.replace(".", r"[.,]?")
+    return rf"\b(?:decreto\s*-\s*)?{_ocr('lei')}\s*(?:n\S{{0,2}}\s*)?{n}\b"
+
+
 NOMES_DE_LEI: list[tuple[str, str]] = [
-    (r"c[oó]digo de processo civil|\bcpc\b|\bc\.?p\.?c\.?\b", "CPC"),
-    (r"c[oó]digo de processo penal(?! militar)|\bcpp\b", "CPP"),
-    (r"c[oó]digo penal militar|\bcpm\b", "CPM"),
-    (r"c[oó]digo de defesa do consumidor|\bcdc\b", "CDC"),
-    (r"consolida[cç][aã]o das leis do trabalho|\bclt\b", "CLT"),
-    (r"c[oó]digo eleitoral|\bce\b", "CE"),
-    (r"c[oó]digo civil|\bcc\b", "CC"),
-    (r"constitui[cç][aã]o (?:federal|da rep[uú]blica)|\bcf(?:/88)?\b|"
-     r"\bcarta magna\b|constitui[cç][aã]o", "CF"),
-    (r"lei complementar n?[º°o]?\s*64|\blc\s*64\b", "LC64"),
+    (rf"{_ocr('codigo de processo civil')}|\bcpc\b|\bc\.?p\.?c\.?\b|{_lei_numero('13.105')}", "CPC"),
+    (rf"{_ocr('codigo de processo penal')}(?! m[il1]l[il1]tar)|\bcpp\b|{_lei_numero('3.689')}", "CPP"),
+    (rf"{_ocr('codigo penal militar')}|\bcpm\b|{_lei_numero('1.001')}", "CPM"),
+    (rf"{_ocr('codigo de defesa do consumidor')}|\bcdc\b|{_lei_numero('8.078')}", "CDC"),
+    (rf"{_ocr('consolidacao das leis do trabalho')}|\bclt\b|{_lei_numero('5.452')}", "CLT"),
+    (rf"{_ocr('codigo eleitoral')}|\bce\b|{_lei_numero('4.737')}", "CE"),
+    (rf"{_ocr('codigo civil')}|\bcc\b|{_lei_numero('10.406')}", "CC"),
+    # `ef/88`: o OCR troca c->e; com o `/88` não há ambiguidade.
+    (rf"{_ocr('constituicao')} (?:{_ocr('federal')}|fedcral|da {_ocr('republica')})|\bcf(?:/88)?\b|"
+     r"\b[ce]f\s*/\s*88\b|"
+     rf"\bcarta magna\b|{_ocr('constituicao')}", "CF"),
+    (rf"{_ocr('lei complementar')} (?:n\S{{0,2}}\s*)?64\b|\blc\s*64\b", "LC64"),
 ]
 
 #: O número do artigo pode vir com separador de milhar (``art. 1.134``). Capturar
@@ -83,22 +100,61 @@ NOMES_DE_LEI: list[tuple[str, str]] = [
 #: isso fazia ``art. 1.134 da Lei 13.105/2015`` (inventada) resolver para o
 #: art. 1º da LC 64, ou seja, uma alucinação carimbada como verificada. É
 #: exatamente o erro que a penalidade τ pune em dobro.
+#: Dentro do número, `O`/`I`/`l` são OCR de dígito (`artigo 29O do CPM`). O
+#: número é casado SEM ignorar caixa de propósito: `5o` é ordinal (5º), não 50.
+_DIG_OCR_ARTIGO = r"[\dOIl]"
 _RX_ARTIGO = re.compile(
-    r"\bart(?:igo)?s?\.?\s*(\d{1,3}(?:\.\d{3})+|\d{1,4})", re.IGNORECASE)
+    rf"(?i:\bart(?:igo)?s?\.?)\s*(\d{_DIG_OCR_ARTIGO}{{0,2}}(?:\.{_DIG_OCR_ARTIGO}{{3}})+"
+    rf"|\d{_DIG_OCR_ARTIGO}{{0,3}})")
+
+
+def _numero_artigo(bruto: str) -> str:
+    n = bruto.replace(".", "").translate(str.maketrans({"O": "0", "I": "1", "l": "1"}))
+    return n.lstrip("0") or "0"
 #: O `S` inicial também é vítima do OCR — o goldenset traz `5úmula 211 do
 #: STJ` —, e a forma abreviada `Súm. 166` aparece do mesmo jeito. Sem as duas,
 #: a súmula não resolvia e uma citação `real` saía como `inventada`.
 _RX_SUMULA = re.compile(
-    r"\b[s5][uú5](?:mula|m\.)\s*(vinculante\s*)?(?:n?[º°o]?\.?\s*)?(\d{1,4})",
+    rf"\b[s5][uú5](?:mula|m\.)\s*({_ocr('vinculante')}\s*)?(?:n?[º°o]?\.?\s*)?(\d(?-i:[\dOIlSgBZ]){{0,3}})",
     re.IGNORECASE)
+#: `número 83 da Súmula do STJ`, `verbete nº 10 da Súmula Vinculante`.
+_RX_SUMULA_ENUNCIADO = re.compile(
+    r"\b(?:enunciado|verbete|n[úu]mero)\s+(?:n[º°o]?\.?\s*)?(\d{1,4})\s+da\s+s[úu]mula"
+    r"(\s+vinculante)?", re.IGNORECASE)
+#: `SV 10`, `S.V. nº 10`: abreviação de Súmula Vinculante.
+_RX_SV = re.compile(r"\bS\.?\s?V\.?\s*(?:n[º°o]?\.?\s*)?(\d{1,3})\b")
+_OCR_PARA_DIGITO = str.maketrans({"O": "0", "I": "1", "l": "1", "S": "5", "g": "9",
+                                  "B": "8", "Z": "2"})
 _RX_TRIBUNAL = re.compile(r"\b(STF|STJ|TST|TSE|STM)\b", re.IGNORECASE)
+#: Nome por extenso -> sigla, sobre o texto em `_plano` (tolerante ao OCR).
+_TRIBUNAL_EXTENSO = [
+    (re.compile(_ocr(p)), s) for p, s in (
+        ("supremo tribunal federal", "STF"), ("superior tribunal de justica", "STJ"),
+        ("tribunal superior do trabalho", "TST"), ("tribunal superior eleitoral", "TSE"),
+        ("superior tribunal militar", "STM"))
+]
+
+
+def tribunal_citado(trecho: str) -> str | None:
+    """Sigla do tribunal mencionado no trecho, pela sigla ou pelo nome por extenso."""
+    m = _RX_TRIBUNAL.search(trecho or "")
+    if m:
+        return m.group(1).upper()
+    p = _plano(trecho)
+    for rx, sigla in _TRIBUNAL_EXTENSO:
+        if rx.search(p):
+            return sigla
+    return None
 
 
 def _plano(texto: str) -> str:
-    """Minúsculas sem acento — a forma em que os padrões acima são escritos."""
+    """Minúsculas sem acento e com espaços colapsados — a forma em que os
+    padrões acima são escritos. O nível 2 quebra linha no meio do nome da lei
+    (``Código\\nde Processo Penal``); sem colapsar, a lei não é reconhecida e,
+    como o artigo exige lei identificada, um `real` sairia `inventada`."""
     sem = "".join(c for c in unicodedata.normalize("NFD", texto or "")
                   if unicodedata.category(c) != "Mn")
-    return sem.lower()
+    return re.sub(r"\s+", " ", sem).lower()
 
 
 def lei_citada(trecho: str) -> str | None:
@@ -110,21 +166,41 @@ def lei_citada(trecho: str) -> str | None:
     return None
 
 
-def resolver_dispositivo(trecho: str) -> list[int]:
-    """Ids canônicos compatíveis com uma citação de artigo de lei.
+#: O trecho NOMEIA uma lei (mesmo que não seja uma das nossas)? Usado só quando
+#: `lei_citada` não reconheceu a lei: aí a lei nomeada está FORA da base.
+_RX_LEI_NOMEADA = re.compile(
+    rf"\b{_ocr('lei')}\b|\b{_ocr('decreto')}|\b{_ocr('medida provisoria')}|\b{_ocr('codigo')}\b"
+    rf"|\b{_ocr('constituicao')}\b|\b{_ocr('estatuto')}\b|\b{_ocr('regimento')}\b"
+    rf"|\b{_ocr('resolucao')}\b|\bportaria\b|\binstrucao normativa\b|\bemenda\b")
 
-    Sem a lei, o artigo sozinho é ambíguo por construção (``art. 5º`` existe em
-    todo código), e devolver vários candidatos é a resposta correta — vira
-    `incompleta`, não um chute.
+
+def resolver_dispositivo(trecho: str) -> list[int]:
+    """Ids canônicos compatíveis com uma citação de artigo de lei CONHECIDA.
+
+    Exige a lei identificada. A versão anterior casava o artigo com QUALQUER lei
+    quando a lei não era reconhecida — e aí uma citação inventada como
+    ``art. 5º da Lei 9.504/1997`` resolvia para o art. 5º da CF e saía `real`,
+    que é exatamente o erro grave que τ pune.
     """
     m = _RX_ARTIGO.search(trecho or "")
     if not m:
         return []
-    artigo = m.group(1).replace(".", "").lstrip("0") or "0"
     sigla = lei_citada(trecho)
-    saida = [i for i, (a, s) in DISPOSITIVOS.items()
-             if a == artigo and (sigla is None or s == sigla)]
-    return saida
+    if sigla is None:
+        return []
+    artigo = _numero_artigo(m.group(1))
+    return [i for i, (a, s) in DISPOSITIVOS.items() if a == artigo and s == sigla]
+
+
+def artigo_sem_lei(trecho: str) -> bool:
+    """Artigo citado sem nenhuma lei identificável no trecho (``art. 14``,
+    ``art. 14 desta Lei``). A referência existe mas não aponta um dispositivo:
+    é `incompleta`, nunca `real` e nunca `inventada`."""
+    if not _RX_ARTIGO.search(trecho or "") or lei_citada(trecho):
+        return False
+    p = _plano(trecho)
+    anafora = re.search(r"\b(?:desta|nesta|da referida|do referido|deste|neste)\b", p)
+    return bool(anafora) or not _RX_LEI_NOMEADA.search(p)
 
 
 def resolver_sumula(trecho: str) -> list[int]:
@@ -135,12 +211,15 @@ def resolver_sumula(trecho: str) -> list[int]:
     o número sozinho pode casar com mais de uma — e aí é `incompleta`.
     """
     m = _RX_SUMULA.search(trecho or "")
-    if not m:
+    if m:
+        vinculante, numero = bool(m.group(1)), int(m.group(2).translate(_OCR_PARA_DIGITO))
+    elif (m := _RX_SUMULA_ENUNCIADO.search(trecho or "")):
+        vinculante, numero = bool(m.group(2)), int(m.group(1))
+    elif (m := _RX_SV.search(trecho or "")):
+        vinculante, numero = True, int(m.group(1))
+    else:
         return []
-    vinculante = bool(m.group(1))
-    numero = int(m.group(2))
-    mt = _RX_TRIBUNAL.search(trecho or "")
-    tribunal = mt.group(1).upper() if mt else None
+    tribunal = tribunal_citado(trecho)
     saida = []
     for i, (tb, num, vinc) in SUMULAS.items():
         if num != numero:
@@ -155,7 +234,156 @@ def resolver_sumula(trecho: str) -> list[int]:
     return saida
 
 
+# ------------------------------------------------------------------ leitura robusta (recurso)
+#
+# Para o OCR extremo que o braço neural encontra: letras espaçadas, invisíveis,
+# texto colado, `Códlgo Perial Milltar`, `Súrnula riº 331`. A leitura acima
+# depende de regex sobre texto quase limpo; esta compacta o trecho e casa as
+# palavras-chave por DISTÂNCIA DE EDIÇÃO. Só é consultada quando a leitura
+# normal não resolve — em texto normal nada muda.
+
+_INVIS = dict.fromkeys(map(ord, "­​‌‍﻿"), None)
+#: nome compacto (sem espaço, sem acento, minúsculo) -> sigla. Longos casam por
+#: distância de edição; siglas só exatas, logo depois de `da/do/de`.
+_LEI_LONGA = [
+    ("codigodeprocessopenalmilitar", "CPPM"), ("codigodeprocessocivil", "CPC"),
+    ("codigodeprocessopenal", "CPP"), ("codigopenalmilitar", "CPM"),
+    ("codigodedefesadoconsumidor", "CDC"), ("consolidacaodasleisdotrabalho", "CLT"),
+    ("codigoeleitoral", "CE"), ("codigocivil", "CC"), ("constituicaofederal", "CF"),
+    ("constituicaodarepublica", "CF"), ("cartamagna", "CF"), ("leicomplementar64", "LC64"),
+]
+_LEI_SIGLA = re.compile(r"d[aeo]s?(cppm|cpc|cpp|cpm|cdc|clt|lc64|cf|cc|ce)(?![a-z])")
+_LEI_NUMERO = {"13105": "CPC", "8078": "CDC", "10406": "CC", "4737": "CE", "5452": "CLT",
+               "3689": "CPP", "1001": "CPM"}
+_TRIB_LONGO = [("supremotribunalfederal", "STF"), ("superiortribunaldejustica", "STJ"),
+               ("tribunalsuperiordotrabalho", "TST"), ("tribunalsuperioreleitoral", "TSE"),
+               ("superiortribunalmilitar", "STM")]
+
+
+def _dist_sub(p: str, t: str) -> int:
+    """Menor distância de edição entre `p` e QUALQUER trecho de `t` (Sellers)."""
+    if not p:
+        return 0
+    ant = [0] * (len(t) + 1)
+    for i, cp in enumerate(p, 1):
+        cur = [i] + [0] * len(t)
+        for j, ct in enumerate(t, 1):
+            cur[j] = min(ant[j] + 1, cur[j - 1] + 1, ant[j - 1] + (cp != ct))
+        ant = cur
+    return min(ant)
+
+
+def _compacto(trecho: str, agressivo: bool = True) -> str:
+    """Minúsculo, sem acento, sem espaço/invisível; pontuação vira `_` (fronteira
+    entre grupos de dígitos: `276,§1º` não pode virar o artigo 2761).
+
+    `agressivo=False` pula a passada de letra ISOLADA -> dígito: é a leitura
+    certa para o número do ARTIGO, que tem 1–4 dígitos e vive cercado de
+    palavras curtas que a passada agressiva transformaria em dígito (`go 818`
+    -> 90818, `7, II I` -> 7111, `533 DO` -> 53300)."""
+    from indice_cabecalho import _LETRA_POR_DIGITO, consertar_ocr_agressivo
+    s = (trecho or "").translate(_INVIS).replace(" ", " ")
+    s = re.sub(r"-\s*\n\s*", "", s)
+    s = re.sub(r"[ \t]*\n[ \t]*", " ", s)
+    # Letras espaçadas (`1 4 D a`) primeiro se juntam — senão toda letra parece
+    # "isolada" e a passada agressiva faria de `D a` um zero.
+    anterior = None
+    while anterior != s:
+        anterior = s
+        s = re.sub(r"(?:(?<=^)|(?<=\s))(\S) (?=\S(?:\s|$))", r"\1", s)
+    s = re.sub(r"\s+", " ", s)
+    # Letra -> dígito só ENTRE dígitos (`2O13`) ou ISOLADA (agressiva). A regra
+    # "encostada num dígito" das citações de processo aqui erraria: em texto
+    # colado, `art. 14Da Lei` viraria o artigo 140.
+    s = re.sub(r"(?<=\d)[A-Za-z|](?=\d)", lambda m: _LETRA_POR_DIGITO.get(m.group(), m.group()), s)
+    if agressivo:
+        s = consertar_ocr_agressivo(s)                            # antes da caixa: B=8, b=6
+    s = re.sub(r"\s+", "", _plano(s).replace("·", "."))
+    s = re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", s)              # milhar: 2.115 / 8,078
+    s = re.sub(r"n[º°o]?\.?(?=\d)", "", s)                        # `nº`, `no` antes do número
+    s = re.sub(r"[^a-z0-9/]+", "_", s)
+    return s.strip("_")
+
+
+def _dobrar(s: str) -> str:
+    """Dobra as confusões de OCR para uma forma única (aplicada aos DOIS lados)."""
+    for a, b in (("rn", "m"), ("ri", "n"), ("cl", "d"), ("vv", "w"), ("l", "i"), ("_", "")):
+        s = s.replace(a, b)
+    return s
+
+
+def _casa(nome: str, c: str, folga: int | None = None) -> bool:
+    n, t = _dobrar(nome), _dobrar(c)
+    return _dist_sub(n, t) <= (max(2, len(n) // 6) if folga is None else folga)
+
+
+def _lei_robusta(c: str) -> str | None:
+    for nome, sigla in _LEI_LONGA:
+        if _casa(nome, c):
+            return sigla
+    m = _LEI_SIGLA.search(c.replace("_", ""))
+    if m:
+        return m.group(1).upper()
+    for num, sigla in _LEI_NUMERO.items():
+        for mm in re.finditer(num, c):
+            if _dist_sub(_dobrar("lei"), _dobrar(c[max(0, mm.start() - 6):mm.start()])) <= 1:
+                return sigla
+    return None
+
+
+def resolver_robusto(trecho: str) -> tuple[list[int], str] | None:
+    """(ids, rota) ou None. Súmula por palavra-chave aproximada; artigo + lei aproximada."""
+    c = _compacto(trecho)
+    if not c:
+        return None
+    eh_sumula = ((_casa("sumula", c, 1) and not c.startswith(("art", "arl"))) or re.match(r"sv_?\d", c)
+                 or re.match(r"s[u5]m_?\d", c) or _casa("enunciado", c, 2) or _casa("verbete", c, 1))
+    if eh_sumula:
+        m = re.search(r"(\d{1,4})", c)
+        if not m:
+            return None
+        numero = int(m.group(1))
+        vinc = _casa("vinculante", c, 2) or c.startswith("sv")
+        trib = next((t for t in ("stf", "stj", "tst", "tse", "stm") if t in c.replace("_", "")), None)
+        trib = trib.upper() if trib else next((s for n, s in _TRIB_LONGO if _casa(n, c, 3)), None)
+        ids = [i for i, (tb, num, v) in SUMULAS.items()
+               if num == numero and (v == vinc or (not vinc and trib in (None, "STF") and v))
+               and (trib is None or tb == trib)]
+        return ids, "robusto:sumula"
+    # Número do artigo: dígitos logo depois da palavra (só pontuação no meio) e
+    # sem 5º dígito. Primeiro a leitura conservadora; a agressiva só se ela não
+    # achar número nenhum (`art. l06` com o `l` encostado na palavra).
+    rx_art = re.compile(r"(?:artigo|artlgo|art|arl|rt)_?(\d{1,4})(?!\d)")
+    conservador = _compacto(trecho, agressivo=False)
+    m_agr = rx_art.search(c)
+    m = rx_art.search(conservador) or m_agr
+    if not m:
+        return None
+    # A LEI pode precisar da passada agressiva (`8.07 B/19 g 0` -> 8078/1990),
+    # mesmo quando o número do artigo não precisou.
+    cauda = conservador[m.end():] if m is not m_agr else c[m.end():]
+    sigla = _lei_robusta(cauda) or _lei_robusta(c[m_agr.end():] if m_agr else c)
+    if sigla is None:
+        # `Lei nº 13.467/2017` fora da lista: a lei ESTÁ identificada (pelo
+        # número), só não existe na base -> sem id (inventada), não "sem lei".
+        if re.match(r"_?d[aeo]s?_?le[il1](?:complementar)?_?\d{3,}", cauda):
+            return [], "robusto:lei:desconhecida"
+        return None
+    artigo = m.group(1).lstrip("0") or "0"
+    return [i for i, (a, s) in DISPOSITIVOS.items() if a == artigo and s == sigla], f"robusto:lei:{sigla}"
+
+
 def resolver(trecho: str) -> tuple[list[int], str]:
+    ids, rota = _resolver_normal(trecho)
+    if rota in ("nenhuma", "dispositivo_sem_lei"):
+        r = resolver_robusto(trecho)
+        # `desconhecida` só corrige o "sem lei"; um `nenhuma` já dizia o mesmo.
+        if r is not None and not (r[1] == "robusto:lei:desconhecida" and rota == "nenhuma"):
+            return r
+    return ids, rota
+
+
+def _resolver_normal(trecho: str) -> tuple[list[int], str]:
     """Resolve um trecho normativo. Devolve `(ids, rota)`.
 
     A súmula é testada antes do artigo porque uma citação de súmula pode conter
@@ -165,6 +393,8 @@ def resolver(trecho: str) -> tuple[list[int], str]:
     ids = resolver_sumula(trecho)
     if ids:
         return ids, "sumula"
+    if artigo_sem_lei(trecho):
+        return [], "dispositivo_sem_lei"
     ids = resolver_dispositivo(trecho)
     if ids:
         return ids, "dispositivo"
@@ -174,5 +404,6 @@ def resolver(trecho: str) -> tuple[list[int], str]:
 def parece_normativo(trecho: str) -> bool:
     """O trecho fala de lei/súmula? Decide qual resolvedor tentar primeiro."""
     p = _plano(trecho)
-    return bool(_RX_SUMULA.search(p) or _RX_ARTIGO.search(p)
+    return bool(_RX_SUMULA.search(p) or _RX_SUMULA_ENUNCIADO.search(p) or _RX_ARTIGO.search(p)
+                or _RX_SV.search(trecho or "")
                 or re.search(r"\blei\s+n|\bdecreto|\bmedida provis", p))

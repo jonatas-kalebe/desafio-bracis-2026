@@ -5,8 +5,11 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scratch_executar_pipeline_bracis import fundir_propostas_ancoradas  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "experimentos"))
+try:  # braço neural EXPERIMENTAL: exige gliner_paranoico/laya instalados
+    from bracis_pipeline_neural import fundir_propostas_ancoradas  # noqa: E402
+except ImportError as e:  # pragma: no cover
+    raise unittest.SkipTest(f"pipeline neural indisponível: {e}")
 
 
 class FusaoAutosProprios(unittest.TestCase):

@@ -4,27 +4,28 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scratch_executar_pipeline_bracis import (  # noqa: E402
-    CONFIANCA_QUASE_CERTA, DecisaoCanonico, confianca_final,
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "solucao"))
+from classificar import Decisao  # noqa: E402
+from pipeline import CONFIANCA_QUASE_CERTA, confianca_final  # noqa: E402
 
 
-def decisao(classe: str, rota: str, confianca: float = 0.65) -> DecisaoCanonico:
-    return DecisaoCanonico(0, 10, "trecho", "jurisprudencia", classe,
-                           1 if classe == "real" else None, confianca, rota)
+def decisao(classe: str, rota: str, confianca: float = 0.65) -> Decisao:
+    return Decisao(0, 10, "trecho", "jurisprudencia", classe,
+                   1 if classe == "real" else None, confianca, rota)
 
 
 def test_rota_canonica_unica_recebe_calibracao_final():
-    d = decisao("real", "numero:unico", 0.90)
-    assert confianca_final(d, "COMPLETA", {}) == CONFIANCA_QUASE_CERTA
+    assert confianca_final(decisao("real", "numero:unico", 0.90)) == CONFIANCA_QUASE_CERTA
 
 
 def test_rota_ambigua_permanece_conservadora():
-    d = decisao("real", "numero:ambiguo", 0.65)
-    assert confianca_final(d, "COMPLETA", {}) == 0.65
+    assert confianca_final(decisao("real", "numero:ambiguo", 0.65)) == 0.65
 
 
-def test_incompleta_recebe_probabilidade_da_predicao_integral():
-    d = decisao("incompleta", "generica", 0.85)
-    assert confianca_final(d, "INCOMPLETA", {"INCOMPLETA": 0.51}) == CONFIANCA_QUASE_CERTA
+def test_norma_ambigua_permanece_conservadora():
+    d = decisao("incompleta", "norma:dispositivo_sem_lei:ambigua", 0.65)
+    assert confianca_final(d) == 0.65
+
+
+def test_incompleta_generica_recebe_calibracao_final():
+    assert confianca_final(decisao("incompleta", "generica", 0.85)) == CONFIANCA_QUASE_CERTA
