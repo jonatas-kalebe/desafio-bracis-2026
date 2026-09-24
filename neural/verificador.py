@@ -55,6 +55,8 @@ def itens_do_doc(d: dict, rng: random.Random) -> list[dict]:
     t, spans = d["texto"], d["spans"]
     saida = []
     for s in spans:
+        if s["familia"] == "IGNORAR":          # região sem rótulo (corpus real): nem item, nem negativo
+            continue
         a, b = s["inicio"], s["fim"]
         saida.append((a, b, s["laya"]))
         if s["laya"] != "NAO_REF" and rng.random() < 0.3:            # borda torta: mesmo rótulo
@@ -86,7 +88,7 @@ def item(texto: str, a: int, b: int, rotulo: str, meta: dict | None = None) -> d
 def treinar(epocas: int = 2, batch: int = 8, grad_accum: int = 2, lr_head=1e-4, lr_enc=1.5e-5,
             n_docs: int | None = None, semente: int = 11) -> dict:
     rng = random.Random(semente)
-    docs = [json.loads(l) for l in TREINO.read_text(encoding="utf-8").splitlines() if l.strip()]
+    docs = [json.loads(l) for l in TREINO.read_text(encoding="utf-8").split("\n") if l.strip()]
     rng.shuffle(docs)
     docs = docs[:n_docs] if n_docs else docs
     n_dev = max(60, len(docs) // 20)

@@ -93,9 +93,9 @@ def treinar_laya(base: Path, saida: Path, epocas: int, semente: int, replay: flo
     Laya (para ela não esquecer os negativos clássicos: prosa, autos, protocolo)."""
     from neural import verificador as V
     rng = random.Random(semente)
-    docs = {d["doc_id"]: d for d in (json.loads(l) for l in DOCS.read_text(encoding="utf-8").splitlines()
+    docs = {d["doc_id"]: d for d in (json.loads(l) for l in DOCS.read_text(encoding="utf-8").split("\n")
                                      if l.strip())}
-    cands = [json.loads(l) for l in CANDS.read_text(encoding="utf-8").splitlines() if l.strip()]
+    cands = [json.loads(l) for l in CANDS.read_text(encoding="utf-8").split("\n") if l.strip()]
     ids = sorted(docs)
     rng.shuffle(ids)
     dev_ids = set(ids[: max(60, len(ids) // 10)])
@@ -104,7 +104,7 @@ def treinar_laya(base: Path, saida: Path, epocas: int, semente: int, replay: flo
         d = docs[c["doc_id"]]
         (dv if c["doc_id"] in dev_ids else tr).append(
             V.item(d["texto"], c["inicio"], c["fim"], c["rotulo"], {"doc": c["doc_id"], "regime": c["regime"]}))
-    padrao = [json.loads(l) for l in (DADOS / "treino_v3.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    padrao = [json.loads(l) for l in (DADOS / "treino_v3.jsonl").read_text(encoding="utf-8").split("\n") if l.strip()]
     rng.shuffle(padrao)
     rep: list[dict] = []
     for d in padrao:

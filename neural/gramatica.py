@@ -49,6 +49,32 @@ CLASSES = {
             ("Embargos Infringentes e de Nulidade", ["EIN", "EI"]), ("Correição Parcial", ["CP"]),
             ("Agravo Interno", ["AgInt", "AgIn"])],
 }
+#: CATÁLOGO DA BASE (classes que as regras conhecem — `extrair.CLASSES` — e que o
+#: treino até o v3 nunca mostrou ao neural). Separado de `CLASSES` para os benchs
+#: congelados continuarem reproduzíveis byte a byte: só entra com `p_catalogo > 0`.
+CATALOGO = {
+    "STF": [("Questão de Ordem", ["QO"]), ("Referendo", ["Referendo"]), ("Pedido de Extensão", ["PExt"]),
+            ("Recurso Ordinário em Mandado de Segurança", ["RMS"]), ("Embargos de Divergência", ["EDv", "EDiv"]),
+            ("Agravo", ["AG", "Ag"]), ("Recurso Extraordinário", ["RExt"]),
+            ("Segundo Agravo Regimental na Reclamação", ["AgR-segundo na Rcl"])],
+    "STJ": [("Agravo Regimental no Agravo de Instrumento", ["AgRg no Ag"]),
+            ("Embargos de Declaração no Recurso em Mandado de Segurança", ["EDcl no RMS"]),
+            ("Embargos de Divergência", ["EDv", "EDiv"]), ("Embargos Infringentes", ["EI"])],
+    "TSE": [("Recurso Ordinário Eleitoral", ["ROEl", "RO-El"]), ("Lista Tríplice", ["LT"]),
+            ("Tutela Cautelar Antecedente", ["TutCautAnt"]), ("Mandado de Segurança Cível", ["MSCiv"]),
+            ("Representação", ["Rep"]), ("Ação de Investigação Judicial Eleitoral", ["AIJE"]),
+            ("Recurso Contra Expedição de Diploma", ["RCED", "RcED"]),
+            ("Agravo Regimental no Recurso Especial Eleitoral", ["AgR-REspe", "AgR-RESPE", "AgREsp"])],
+    "STM": [("Conflito de Jurisdição", ["CJ"]), ("Cautelar Inominada Criminal", ["Cautelar Inominada Criminal"]),
+            ("Representação para Declaração de Indignidade/Incompatibilidade", ["RDIO"]),
+            ("Embargos Infringentes", ["EI"]), ("Recurso de Embargos", ["Embargos"])],
+}
+#: cadeia recursal DUPLA (`EDcl no AgRg no REsp`), frequente no STJ
+PREFIXOS_DUPLOS = [("Embargos de Declaração no Agravo Regimental", "EDcl no AgRg"),
+                   ("Embargos de Declaração nos Embargos de Declaração", "EDcl nos EDcl"),
+                   ("Agravo Regimental no Agravo Regimental", "AgRg no AgRg"),
+                   ("Embargos de Declaração no Agravo Interno", "EDcl no AgInt")]
+
 #: prefixos recursais (extenso, sigla, conectivo do extenso)
 PREFIXOS = [("Agravo Regimental", "AgRg", "no"), ("Agravo Regimental", "AgR", "no"),
             ("Agravo Interno", "AgInt", "no"), ("Embargos de Declaração", "EDcl", "no"),
@@ -156,10 +182,23 @@ def classe_e_sigla(rng: random.Random, tribunal: str) -> tuple[str, str]:
     return ext, sig
 
 
+def classe_do_catalogo(rng: random.Random, tribunal: str) -> tuple[str, str]:
+    """Classe do CATÁLOGO da base, às vezes com cadeia recursal dupla (STJ)."""
+    if tribunal == "STJ" and rng.random() < 0.4:
+        pe, ps = rng.choice(PREFIXOS_DUPLOS)
+        ext, sigs = rng.choice(CLASSES["STJ"][:3])
+        return f"{pe} no {ext}", f"{ps} no {rng.choice(sigs)}"
+    ext, sigs = rng.choice(CATALOGO[tribunal])
+    return ext, rng.choice(sigs)
+
+
 def ident(rng: random.Random, tribunal: str | None = None, *, numero_fixo: str | None = None,
-          classe: tuple[str, str] | None = None, uf: str | None = None) -> dict:
+          classe: tuple[str, str] | None = None, uf: str | None = None,
+          p_catalogo: float = 0.0) -> dict:
     """Julgado com número (real ou inventado — isso é o índice que decide)."""
     t = tribunal or rng.choice(list(TRIBUNAIS))
+    if classe is None and p_catalogo and t in CATALOGO and rng.random() < p_catalogo:
+        classe = classe_do_catalogo(rng, t)
     ext, sig = classe or classe_e_sigla(rng, t)
     n = numero_fixo or numero(rng, t)
     u = _uf(rng, uf or rng.choice(UFS)) if t in ("STF", "STJ", "TSE", "STM") else ""
@@ -271,14 +310,15 @@ def quase(rng: random.Random) -> dict:
     return {"texto": s, "familia": "O", "laya": "NAO_REF"}
 
 
-def aleatoria(rng: random.Random, p_so_regras: float = 0.0) -> dict:
+def aleatoria(rng: random.Random, p_so_regras: float = 0.0, p_catalogo: float = 0.0) -> dict:
     """Mistura na proporção aproximada do gabarito oficial, com quase-citações.
-    `p_so_regras`: fração dos julgados com classe SÓ-REGRAS (treino em conjunto)."""
+    `p_so_regras`: fração dos julgados com classe SÓ-REGRAS (treino em conjunto).
+    `p_catalogo`: fração dos julgados com classe do CATÁLOGO da base (treino v4)."""
     r = rng.random()
     if r < 0.50 and rng.random() < p_so_regras:
         return ident_so_regras(rng)
     if r < 0.50:
-        return ident(rng)
+        return ident(rng, p_catalogo=p_catalogo) if p_catalogo else ident(rng)
     if r < 0.70:
         return norma(rng)
     if r < 0.73:

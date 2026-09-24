@@ -116,21 +116,38 @@ def montar(peca: str, citacoes: list[dict], rng: random.Random, nivel: int,
 
 # ------------------------------------------------------------------ treino
 
+def _ruido_v34(rng: random.Random, c: dict) -> dict:
+    """Uma família do ruido_v3/v4 (PDF, OCR por CER, HTML, Markdown…) na citação;
+    ela vai para `montar` com nível 0 (o ruído é SÓ o da família)."""
+    from neural import ruido_v3 as R3, ruido_v4 as R4
+    familias = {**R3.FAMILIAS, **R4.FAMILIAS}
+    fam = rng.choice(sorted(familias))
+    texto, op = familias[fam](rng, c["texto"])
+    if fam == "nota":                                  # a chamada de nota fica FORA do span
+        return {**c, "sufixo": texto[len(c["texto"]):], "nivel": 0, "op_v34": op}
+    return {**c, "texto": texto, "nivel": 0, "op_v34": op}
+
+
 def gerar_treino(n: int, semente: int, pesos_nivel=(0.25, 0.40, 0.35),
-                 p_so_regras: float = 0.12, p_ruido_numero: float = 0.5) -> list[dict]:
+                 p_so_regras: float = 0.12, p_ruido_numero: float = 0.5,
+                 p_catalogo: float = 0.0, p_v34: float = 0.0) -> list[dict]:
     """`p_so_regras`: julgados com classe só-regras (ver gramatica.SO_REGRAS); nos
     documentos de nível 2, `p_ruido_numero` deles levam ruído extremo SÓ no número
-    — a regra marca a classe e o começo, a cabeça A aprende a estender a marca."""
+    — a regra marca a classe e o começo, a cabeça A aprende a estender a marca.
+    `p_catalogo` (v4): julgados com classe do CATÁLOGO da base; `p_v34` (v4):
+    citações com uma família de degradação do ruido_v3/v4."""
     rng = random.Random(semente)
     pecas = carreadores()["treino"]
     docs = []
     for k in range(n):
         peca = rng.choice(pecas)
         nivel = rng.choices((0, 1, 2), weights=pesos_nivel)[0]
-        cits = [G.aleatoria(rng, p_so_regras) for _ in range(peca.count(MARCA))]
-        for c in cits:
+        cits = [G.aleatoria(rng, p_so_regras, p_catalogo) for _ in range(peca.count(MARCA))]
+        for j, c in enumerate(cits):
             if c.get("so_regras") and nivel == 2 and rng.random() < p_ruido_numero:
                 c["ruido_numero"] = True
+            elif p_v34 and c["familia"] != "O" and rng.random() < p_v34:
+                cits[j] = _ruido_v34(rng, c)
         texto, spans = montar(peca, cits, rng, nivel)
         docs.append({"doc_id": f"treino_{semente}_{k:05d}", "nivel": nivel, "texto": texto, "spans": spans})
     return docs
@@ -314,13 +331,16 @@ def main() -> int:
     ap.add_argument("--saida", default="treino.jsonl", help="treino: arquivo em dados_bracis/neural/")
     ap.add_argument("--p-so-regras", type=float, default=0.12)
     ap.add_argument("--conjunto", action="store_true", help="bench SÓ O CONJUNTO (tipos R/RN/N/G/Q)")
+    ap.add_argument("--p-catalogo", type=float, default=0.0, help="treino v4: classes do catálogo da base")
+    ap.add_argument("--p-v34", type=float, default=0.0, help="treino v4: famílias do ruido_v3/v4")
     a = ap.parse_args()
     if a.modo == "carreadores":
         c = carreadores()
         print({k: len(v) for k, v in c.items()})
         return 0
     if a.modo == "treino":
-        docs = gerar_treino(a.n, a.semente, p_so_regras=a.p_so_regras)
+        docs = gerar_treino(a.n, a.semente, p_so_regras=a.p_so_regras,
+                            p_catalogo=a.p_catalogo, p_v34=a.p_v34)
         out = DADOS / a.saida
         out.write_text("\n".join(json.dumps(d, ensure_ascii=False) for d in docs) + "\n", encoding="utf-8")
         from collections import Counter

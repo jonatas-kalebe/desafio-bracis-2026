@@ -40,6 +40,8 @@ def _glifo(c: str) -> str | None:
         return " "
     if c in "ᵒ˚":                                              # ordinal sobrescrito
         return "º"
+    if c in "⁄∕":                            # barra de fração/divisão do PDF (`854⁄MG`)
+        return "/"
     if 0xFF01 <= o <= 0xFF5E:                                  # fullwidth ASCII
         return chr(o - 0xFEE0)
     if 0xFB00 <= o <= 0xFB06:                                  # ligaduras

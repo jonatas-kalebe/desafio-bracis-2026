@@ -28,7 +28,7 @@ def desfechos(rotulo: str, braco: str, conjunto: str) -> list[dict]:
     meta = {}
     p_meta = raiz / "goldenset_meta.jsonl"
     if p_meta.exists():
-        for l in p_meta.read_text(encoding="utf-8").splitlines():
+        for l in p_meta.read_text(encoding="utf-8").split("\n"):
             if l.strip():
                 m = json.loads(l)
                 meta[m["citacao_id"]] = m

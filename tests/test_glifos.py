@@ -75,6 +75,15 @@ class Bordas(unittest.TestCase):
         from extrair import extrair
         return [s.trecho for s in extrair(t)]
 
+    def test_linha_intrusa_no_meio_da_classe(self):
+        t = "pelo Agravo Interno no Recurso em Mandado de\no que se verifica\nSegurança 54.762/SP.\n\nIII"
+        self.assertEqual(self.trechos(t),
+                         ["Agravo Interno no Recurso em Mandado de\no que se verifica\nSegurança 54.762/SP"])
+        self.assertTrue(self.trechos("cotejo (RECURSO EM\nHABEAS\nnesse sentido\nCORPUS 66.330/PR), impõe")[0]
+                        .startswith("RECURSO EM\nHABEAS"))
+        # prosa normal com palavra de classe no fim da linha continua sem citação
+        self.assertEqual(self.trechos("julgou o recurso especial\nque foi interposto\nconforme a lei"), [])
+
     def test_juncao_de_digitos(self):
         # espaçado: `art1 37` é o art. 137 (c10 reprovou: virava art. 1º)
         self.assertEqual(normalizar("a r t 1 37, c a p u t"), "art137, caput")

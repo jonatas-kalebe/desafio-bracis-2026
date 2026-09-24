@@ -75,9 +75,22 @@ def carregar(pasta: Path = SAIDA) -> tuple[Detector, object, dict]:
 
 # ------------------------------------------------------------------ rótulos e janelas
 
-def rotulos_por_token(offsets, spans) -> list[int]:
-    lab = [0] * len(offsets)
+def rotulos_por_token(offsets, spans, so_positivos: bool = False) -> list[int]:
+    """BIO por token. Spans `IGNORAR` (janelas reais do corpus: trecho que a regra
+    marca e o anotador não) ficam SEM rótulo (-100): nem positivo, nem O.
+
+    `so_positivos` (janelas do corpus): fora dos spans anotados, TUDO fica sem
+    rótulo. O corpus ensina como é uma citação real quebrada; não ensina o que é O,
+    porque ali relator/órgão/tribunal ficam fora da citação e isso contradiz a
+    GENER do desafio (`precedente do STJ de 2017, relatoria do Ministro X`) — o
+    detector v4 treinado com O no corpus cortou e perdeu GENER (c14 reprovada)."""
+    lab = [-100 if so_positivos else 0] * len(offsets)
     for s in spans:
+        if s["familia"] == "IGNORAR":
+            for i, (a, b) in enumerate(offsets):
+                if b > s["inicio"] and a < s["fim"] and b > a:
+                    lab[i] = -100
+            continue
         if s["familia"] not in FAMILIAS:
             continue
         primeiro = True
@@ -117,10 +130,10 @@ def marcas_de_regras(texto: str) -> list[tuple[int, int]]:
     return [(s.inicio, s.fim) for s in extrair(texto)]
 
 
-def janelas_doc(tok, texto, spans, marcas, max_len=256, stride=64):
+def janelas_doc(tok, texto, spans, marcas, max_len=256, stride=64, so_positivos: bool = False):
     enc = tok(texto, add_special_tokens=False, return_offsets_mapping=True)
     ids, offs = enc["input_ids"], enc["offset_mapping"]
-    lab = rotulos_por_token(offs, spans) if spans is not None else None
+    lab = rotulos_por_token(offs, spans, so_positivos) if spans is not None else None
     mk = marcas_por_token(offs, marcas)
     n = max_len - 2
     passo = n - stride
@@ -162,7 +175,8 @@ def construir_exemplos(docs, tok, rng, max_len=256, stride=64):
     exs = []
     for d in docs:
         marcas = sabotar(marcas_de_regras(d["texto"]), d["texto"], rng)
-        for j in janelas_doc(tok, d["texto"], d["spans"], marcas, max_len, stride):
+        for j in janelas_doc(tok, d["texto"], d["spans"], marcas, max_len, stride,
+                             so_positivos=d.get("so_positivos", False)):
             positivo = any(t > 0 for t in j["lab"] if t != -100)
             if positivo or rng.random() < 0.35:        # janelas só-O: amostradas
                 exs.append(j)
@@ -171,14 +185,17 @@ def construir_exemplos(docs, tok, rng, max_len=256, stride=64):
 
 def treinar(passos: int, batch: int = 4, lr_enc: float = 3e-5, lr_head: float = 3e-4,
             wO: float = 0.5, semente: int = 7, max_len: int = 256,
-            treino: Path = TREINO, saida: Path = SAIDA) -> dict:
+            treino: Path = TREINO, saida: Path = SAIDA, init: Path | None = None) -> dict:
+    """`init`: AJUSTE FINO a partir de um detector já treinado (v4: partir do v3,
+    que está perfeito na fase 1; treinar do zero mexe em bordas por sorteio)."""
     dev = "cuda"
     rng = random.Random(semente)
-    docs = [json.loads(l) for l in treino.read_text(encoding="utf-8").splitlines() if l.strip()]
+    docs = [json.loads(l) for l in treino.read_text(encoding="utf-8").split("\n") if l.strip()]
     rng.shuffle(docs)
     n_dev = max(50, len(docs) // 20)
     dev_docs, tr_docs = docs[:n_dev], docs[n_dev:]
-    m, tok = carregar_base()
+    dev_docs = [d for d in dev_docs if not d.get("so_positivos")]   # sem O de gabarito
+    m, tok = (carregar(init)[:2] if init else carregar_base())
     t0 = time.time()
     exs = construir_exemplos(tr_docs, tok, rng, max_len)
     print(f"[det] {len(exs)} janelas de treino em {time.time() - t0:.0f}s", flush=True)
@@ -322,13 +339,16 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=4)
     ap.add_argument("--treino", type=Path, default=TREINO)
     ap.add_argument("--saida", type=Path, default=SAIDA)
+    ap.add_argument("--init", type=Path, default=None, help="ajuste fino a partir deste detector")
+    ap.add_argument("--lr-enc", type=float, default=3e-5)
+    ap.add_argument("--lr-head", type=float, default=3e-4)
     a = ap.parse_args()
     if a.modo == "treinar":
-        print(json.dumps(treinar(a.passos, a.batch, treino=a.treino, saida=a.saida), ensure_ascii=False),
-              flush=True)
+        print(json.dumps(treinar(a.passos, a.batch, lr_enc=a.lr_enc, lr_head=a.lr_head, treino=a.treino,
+                                 saida=a.saida, init=a.init), ensure_ascii=False), flush=True)
         return 0
     m, tok = carregar_base()
-    d = json.loads(TREINO.read_text(encoding="utf-8").splitlines()[0])
+    d = json.loads(TREINO.read_text(encoding="utf-8").split("\n")[0])
     exs = construir_exemplos([d], tok, random.Random(0))
     print(len(exs), "janelas; tags na 1ª:", sorted(set(TAGS[t] for t in exs[0]["lab"] if t >= 0)))
     return 0

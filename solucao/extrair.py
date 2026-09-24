@@ -467,15 +467,31 @@ def extrair(texto: str) -> list[Span]:
     return _mesclar(achados)
 
 
+def _palavra_de_classe() -> str:
+    """Qualquer palavra do vocabulário de classe (`classes.VOCAB`), com acento."""
+    try:
+        from classes import VOCAB
+    except ImportError:
+        from .classes import VOCAB
+    acento = {"a": "[aáàâã]", "e": "[eéê]", "i": "[ií]", "o": "[oóôõ]", "u": "[uú]", "c": "[cç]"}
+    return r"\b(?:" + "|".join("".join(acento.get(ch, ch) for ch in w)
+                               for w in sorted(VOCAB, key=len, reverse=True)) + r")\b"
+
+
+_PALAVRA_CLASSE = _palavra_de_classe()
+
 #: LINHA INTRUSA (ordem de leitura de PDF em duas colunas): uma linha curta de
 #: prosa, sem dígito e começando em minúscula, cai ENTRE a classe (ou o `nº`) e o
-#: número — `Agravo Regimental na\nconforme se extrai dos autos\nReclamação nº…`.
-#: Só nesse encaixe exato ela é tirada (numa terceira passada); em qualquer outro
-#: lugar a quebra de linha é prosa normal.
+#: número — `Agravo Regimental na\nconforme se extrai dos autos\nReclamação nº…` —
+#: ou NO MEIO da classe (`Mandado de\no que se verifica\nSegurança`,
+#: `HABEAS\nnesse sentido\nCORPUS`). Só nesse encaixe exato ela é tirada (numa
+#: terceira passada); em qualquer outro lugar a quebra de linha é prosa normal.
 _RX_INTRUSA = re.compile(
-    rf"(?:{_ALT_CLASSES}|{_ABREV_RUIDO}|\bn[º°o]\.?)(?:\s+{_CONECTIVO})?[ \t]*"
+    rf"(?:{_ALT_CLASSES}|{_ABREV_RUIDO}|\bn[º°o]\.?|{_PALAVRA_CLASSE})"
+    rf"(?:\s+(?:{_CONECTIVO}|de|em|e))?[ \t]*"
     rf"(\n[ \t]*(?-i:[a-zà-ÿ])[^\n\d]{{3,60}}?[ \t]*)"
-    rf"(?=\n[ \t]*(?:(?:n|ri|rn)?[º°o]\.?\s*\d|\d|TST-|(?:{_CONECTIVO}\s+)?(?:{_ALT_CLASSES})))",
+    rf"(?=\n[ \t]*(?:(?:n|ri|rn)?[º°o]\.?\s*\d|\d|TST-|(?:{_CONECTIVO}\s+)?(?:{_ALT_CLASSES})"
+    rf"|{_PALAVRA_CLASSE}))",
     re.IGNORECASE)
 
 
