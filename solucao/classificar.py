@@ -42,6 +42,7 @@ que dá para consultar seria trocar certeza por probabilidade.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,6 +60,8 @@ AQUI = Path(__file__).resolve().parent.parent
 CONFIANCA = {
     "unico": 0.90,        # número casa com exatamente um registro
     "ambiguo": 0.65,      # número casa com vários
+    "desempatado": 0.97,  # vários pelo número, UM pela classe escrita na citação
+    "borda": 0.80,        # só a hipótese de borda do OCR achou (um) registro
     "sem_alvo": 0.80,     # número não casa com nada: inventada
     "sem_numero": 0.85,   # genérica: incompleta por construção
     "norma_unica": 0.90,
@@ -109,11 +112,11 @@ def _parecenca(trecho: str, cabecalho: str) -> float:
     """
     import re
 
-    def palavras(s: str) -> set[str]:
-        return {p for p in re.findall(r"[a-z]{3,}", sem_acento(s).lower())}
-
-    a, b = palavras(trecho), palavras(cabecalho[:220])
-    return len(a & b) / len(a) if a else 0.0
+    a = {p for p in re.findall(r"[a-z]{3,}", sem_acento(trecho).lower())}
+    # O cabeçalho vem com palavras coladas pela extração (`AgInt nosEMBARGOS DE
+    # DIVERGÊNCIA`): procurar cada palavra da citação no cabeçalho SEM espaços.
+    compacto = re.sub(r"[^a-z]", "", sem_acento(cabecalho[:220]).lower())
+    return sum(p in compacto for p in a) / len(a) if a else 0.0
 
 
 def _tribunal_citado(trecho: str, contexto: str) -> str | None:
@@ -123,6 +126,14 @@ def _tribunal_citado(trecho: str, contexto: str) -> str | None:
             return t
     # Nome por extenso (`Superior Tribunal de Justiça`) — mesma referência.
     return normativos.tribunal_citado(f"{trecho} {contexto}")
+
+
+#: Tribunal colado depois do span. O conectivo é opcional (o span neural às
+#: vezes já leva o `do`) e o nome por extenso atravessa quebra de linha
+#: (`do Superior\nTribunal de Justiça`).
+_RX_TRIB_SUFIXO = re.compile(
+    r"\s*\)?\s*,?\s*(?:(?:d[oa]|no|na|pelo|pela)\s+)?((?:STF|STJ|TST|TSE|STM)\b|(?:Supremo|Superior|Tribunal)[^,.;]{0,40})",
+    re.IGNORECASE)
 
 
 def _uf_citada(trecho: str) -> str | None:
@@ -175,10 +186,22 @@ def classificar(
                            "incompleta", None, CONFIANCA["sem_numero"], "sem_numero")
 
     tribunal = _tribunal_citado(span.trecho, contexto)
+    # Tribunal escrito na PRÓPRIA citação é evidência forte: contradição com o
+    # registro elimina o candidato. Visto só no contexto, é fraco.
+    # O tribunal colado DEPOIS do número (`Rcl 61.865 do STJ`) fica fora do span
+    # pela convenção oficial de borda, mas é da citação, não do contexto.
+    sufixo = texto[span.fim:span.fim + 45] if texto else ""
+    m_suf = _RX_TRIB_SUFIXO.match(sufixo)
+    trecho_trib = re.sub(r"\s+(?:d[oa]|no|na)\s*$", "", span.trecho)   # `…0000 do` (span neural)
+    proprio = _tribunal_citado(trecho_trib + (" " + " ".join(m_suf.group(1).split()) if m_suf else ""), "")
+    estrito = tribunal is not None and proprio == tribunal
+    if proprio and proprio != tribunal:
+        tribunal, estrito = proprio, True
     uf = _uf_citada(span.trecho)
     vistos: dict[int, object] = {}
+    usadas = set(chaves)
     for chave in chaves:
-        for r in indice.candidatos(chave, tribunal=tribunal, uf=uf):
+        for r in indice.candidatos(chave, tribunal=tribunal, uf=uf, tribunal_estrito=estrito):
             vistos.setdefault(r.id_canonico, r)
     cands = list(vistos.values())
     if not cands:
@@ -186,9 +209,28 @@ def classificar(
         # só quando a leitura conservadora não achou nada, e só chave de 5+ dígitos.
         from indice_cabecalho import chaves_agressivas
         for chave in chaves_agressivas(span.trecho) - chaves:
-            for r in indice.candidatos(chave, tribunal=tribunal, uf=uf):
+            usadas.add(chave)
+            for r in indice.candidatos(chave, tribunal=tribunal, uf=uf, tribunal_estrito=estrito):
                 vistos.setdefault(r.id_canonico, r)
         cands = list(vistos.values())
+    if not cands:
+        # ÚLTIMO recurso: letra de OCR na borda do número (ambígua de verdade).
+        # Só vale com UM registro casando — senão continua `inventada`.
+        from indice_cabecalho import leituras_de_borda
+        borda: dict[int, object] = {}
+        for chave in leituras_de_borda(span.trecho) - usadas:
+            for r in indice.candidatos(chave, tribunal=tribunal, uf=uf, tribunal_estrito=estrito):
+                borda.setdefault(r.id_canonico, r)
+        if len(borda) == 1:
+            r = next(iter(borda.values()))
+            return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
+                           "real", r.id_canonico, CONFIANCA["borda"], "numero:borda")
+    if len(cands) > 1:
+        # O número citado é o dos AUTOS de um registro e só aparece no cabeçalho
+        # de outro (processo conexo, origem): o dono do número vence.
+        donos = [r for r in cands if getattr(r, "principal", None) in usadas]
+        if donos:
+            cands = donos
     if len(cands) == 1:
         return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
                        "real", cands[0].id_canonico, CONFIANCA["unico"], "numero:unico")
@@ -202,7 +244,22 @@ def classificar(
         # E não alimenta τ: τ conta `inventada` prevista como `real`, e uma
         # citação que casa com registro da base não é inventada — a ambiguidade
         # aqui é entre dois registros que existem, não entre existir e não.
-        melhor = max(cands, key=lambda r: _parecenca(span.trecho, r.cabecalho))
+        from classes import cadeia, semelhanca
+        cad = cadeia(span.trecho)
+        notas = sorted(((semelhanca(cad, r.cadeia), _parecenca(span.trecho, r.cabecalho), r)
+                        for r in cands), key=lambda x: (x[0], x[1]), reverse=True)
+        melhor = notas[0][2]
+        # DESEMPATADO pela classe: a CADEIA canônica de classes da citação é igual
+        # à de exatamente UM candidato (`AgInt no REsp 1.597.443` = agravo interno,
+        # recurso especial; o outro registro é agravo interno, embargos de
+        # divergência, recurso especial). O número é ambíguo, a citação não.
+        # Cadeias iguais em mais de um registro, ou nenhuma igual: `ambiguo`.
+        # (Saco de palavras foi REPROVADO: a sigla `REsp` só aparecia no cabeçalho
+        # errado, que escreve `…EM RESP`, e o certo escreve `RECURSO ESPECIAL`.)
+        if cad and sum(n[0] == 1.0 for n in notas) == 1:
+            return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
+                           "real", melhor.id_canonico, CONFIANCA["desempatado"],
+                           "numero:desempatado")
         return Decisao(span.inicio, span.fim, span.trecho, "jurisprudencia",
                        "real", melhor.id_canonico, CONFIANCA["ambiguo"],
                        "numero:ambiguo")

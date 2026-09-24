@@ -126,6 +126,13 @@ _LETRA_POR_DIGITO = {
 }
 
 
+def _letra(ch: str) -> bool:
+    """Letra de PALAVRA. `º`/`ª`/`°` são "letras" para o Python, mas no `nº` que
+    precede o número elas não fazem da letra de OCR seguinte parte de uma
+    palavra (`nºS61-73` = nº 561-73)."""
+    return ch.isalpha() and ch not in "ºª°"
+
+
 def _consertar_ocr_em_numero(texto: str) -> str:
     """Troca letra por dígito **só quando ela está cercada de dígitos**.
 
@@ -140,8 +147,12 @@ def _consertar_ocr_em_numero(texto: str) -> str:
         antes = texto[i - 1] if i else ""
         depois = texto[i + 1] if i + 1 < len(texto) else ""
         # `|` também é a barra lida torta (`567|SP`): só vale 1 entre dois dígitos.
-        if (c == "|" and antes.isdigit() and depois.isdigit()) or (
-                c != "|" and (antes.isdigit() or depois.isdigit())):
+        # Letra encostada num dígito SÓ DE UM LADO precisa estar solta do outro:
+        # em texto colado, o `l` de `aPl70O015S` e o `o` de `Instrumento06O3354`
+        # são da PALAVRA — virar dígito inventava um dígito a mais no número.
+        entre = antes.isdigit() and depois.isdigit()
+        um_lado = (antes.isdigit() and not _letra(depois)) or (depois.isdigit() and not _letra(antes))
+        if (c == "|" and entre) or (c != "|" and (entre or um_lado)):
             saida[i] = _LETRA_POR_DIGITO[c]
     return "".join(saida)
 
@@ -177,7 +188,7 @@ def consertar_ocr_agressivo(texto: str) -> str:
             j = i                            # sequência de letras de OCR (`Sb`, `lO`)
             while j < n and s[j] in letras:
                 j += 1
-            isolada = not (i and s[i - 1].isalpha()) and not (j < n and s[j].isalpha())
+            isolada = not (i and _letra(s[i - 1])) and not (j < n and _letra(s[j]))
             if isolada and (digito_perto(i - 1, -1) or digito_perto(j, +1)):
                 for k in range(i, j):
                     saida[k] = letras[s[k]]
@@ -188,9 +199,43 @@ def consertar_ocr_agressivo(texto: str) -> str:
         s = novo
 
 
+_RX_UF_FINAL = re.compile(r"[/|(\-–]\s*([A-Za-z])\s*([A-Za-z])\s*\)?\s*$")
+
+
+def sem_uf_final(texto: str) -> str:
+    """Tira a UF do fim (`/SP`, `|D F`, `(P R)`): letra de UF não é dígito de OCR
+    (`Zb700|D F` lia o `D` como 0 e o número ganhava um dígito)."""
+    m = _RX_UF_FINAL.search(texto or "")
+    if m and (m.group(1) + m.group(2)).upper() in UFS:
+        return texto[:m.start()]
+    return texto
+
+
+def leituras_de_borda(texto: str) -> set[str]:
+    """ÚLTIMO recurso: hipóteses para letra de OCR na BORDA do número, onde a
+    leitura é ambígua de verdade (`ReclaMAÇÃob8.2Z9`: o `b` é o 6 colado na
+    palavra; `Rc l41.383`: o `l` é o fim de `Rcl` colado no número).
+    (a) converter também a letra de borda grudada numa palavra;
+    (b) descartar toda letra de OCR que não esteja ENTRE dois dígitos.
+    Só chaves de 5+ dígitos; quem usa (`classificar`) exige candidato ÚNICO."""
+    t = sem_uf_final(texto or "")
+    letras = "".join(k for k in _LETRA_POR_DIGITO if k != "|")
+    a = re.sub(rf"(?<=\d)[{letras}]|[{letras}](?=\d)", lambda m: _LETRA_POR_DIGITO[m.group()], t)
+    # (b) a partir do texto CRU: tira as letras de borda, depois converte só as
+    # que ficaram entre dígitos
+    sem_borda = re.sub(rf"(?<![\d{letras}])[{letras}]+(?=\d)|(?<=\d)[{letras}]+(?![\d{letras}])", "", t)
+    b = re.sub(rf"(?<=\d)[{letras}](?=\d)", lambda m: _LETRA_POR_DIGITO[m.group()], sem_borda)
+    saida = set()
+    for v in (a, b):
+        d = chave_cnj(v) or digitos(v)
+        if len(d) >= 5:
+            saida.add(d)
+    return saida
+
+
 def chaves_agressivas(texto: str) -> set[str]:
     """Chaves do número após a passada agressiva — só as de 5+ dígitos."""
-    v = consertar_ocr_agressivo(_consertar_ocr_em_numero(texto or ""))
+    v = consertar_ocr_agressivo(_consertar_ocr_em_numero(sem_uf_final(texto or "")))
     if (c := chave_cnj(v)):
         return {c}
     d = digitos(v)
@@ -225,6 +270,10 @@ def chaves_de_numero(texto: str) -> set[str]:
         return cnjs
 
     chaves: set[str] = set()
+    # Se o conserto de OCR achou dígitos que a leitura crua perdeu (`4l.357`), a
+    # leitura crua está MUTILADA (`4357`, que casa com outro registro): fora.
+    if len(variantes) == 2 and len(digitos(variantes[1])) > len(digitos(variantes[0])):
+        variantes = variantes[1:]
     for v in variantes:
         d = digitos(v)
         if len(d) >= 4:
@@ -234,9 +283,21 @@ def chaves_de_numero(texto: str) -> set[str]:
         # `n0s` grudava no número e o `real` virava `inventada`).
         # Só quando o aglomerado é o GROSSO dos dígitos (>= 60%, 5+): num CNJ
         # com OCR pesado o maior pedaço cru é `0005`, que casa com meio índice.
-        grupos = [digitos(g) for g in re.findall(r"\d(?:[\d.\-/]|\s(?=\d))*", v)]
-        if grupos and len(maior := max(grupos, key=len)) >= 5 and len(maior) >= 0.6 * len(d):
-            chaves.add(maior)
+        # Com e sem atravessar espaço: `REsp 1.741. 784` é um número só, mas em
+        # `AgInl n RM5 68676` o `5` é o `S` da classe lido pelo OCR.
+        for rx in (r"\d(?:[\d.\-/]|\s(?=\d))*", r"\d[\d.\-/]*"):
+            grupos = [digitos(g) for g in re.findall(rx, v)]
+            if grupos and len(maior := max(grupos, key=len)) >= 5 and len(maior) >= 0.6 * len(d):
+                chaves.add(maior)
+        # Dígito espúrio ANTES do `nº` (`AgIt na 5S nº 3.078`: o `SS` da classe
+        # lido `5S`): o que vem depois do último `nº` é o número.
+        m = None
+        for m in re.finditer(r"\b(?:n|ri|rn)[º°o]\.?\s*(?=\d)|\bN[º°o]\.?\s*(?=\d)", v):
+            pass
+        if m and digitos(v[:m.start()]):
+            depois = digitos(v[m.end():])
+            if len(depois) >= 4:
+                chaves.add(depois)
     return chaves
 
 
@@ -254,6 +315,15 @@ def numero_proprio_tst(texto: str) -> str | None:
     return chave_cnj(caso.group()) if caso else None
 
 
+def autos_tst(texto: str) -> str | None:
+    """O identificador colado dos autos julgados (`TST-ED-E-ED-RR-41200-79…`)."""
+    abertura = _RX_TST_VISTOS.search((texto or "")[:15000])
+    if abertura is None:
+        return None
+    caso = _RX_TST_AUTOS.search(texto, abertura.end(), abertura.end() + 1000)
+    return caso.group() if caso else None
+
+
 @dataclass
 class Registro:
     documento_id: str
@@ -268,18 +338,46 @@ class Registro:
     numero_proprio: str | None = None
     uf: str | None = None
     cabecalho: str = ""
+    #: Cadeia canônica de classes dos autos (`classes.cadeia`), para desempatar
+    #: registros que dividem o número (decisões diferentes do mesmo processo).
+    cadeia: tuple = ()
+    #: Chave do número dos AUTOS (1º número do cabeçalho; no TST, o próprio).
+    principal: str | None = None
+
+
+_RX_DATA = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+_RX_NUM_PRINCIPAL = re.compile(r"\d(?:[\d.\-/ ]*\d){3,}")
+
+
+def numero_principal(cabecalho: str) -> tuple[str | None, int]:
+    """(chave, posição do fim) do 1º número de 4+ dígitos do cabeçalho — datas
+    fora. É o número DOS AUTOS; os que aparecem depois são de outros processos
+    (conexos, origem, precedentes)."""
+    t = _RX_DATA.sub(lambda m: " " * len(m.group()), cabecalho or "")
+    m = _RX_NUM_PRINCIPAL.search(t)
+    if not m:
+        return None, 0
+    trecho = t[m.start():m.start() + 40]
+    return (chave_cnj(trecho) or digitos(m.group())), m.end()
 
 
 def _uf_do_cabecalho(cabecalho: str) -> str | None:
-    """UF do cabeçalho, aceitando sigla (``- PR``, ``/DF``) e nome por extenso."""
+    """UF do cabeçalho, aceitando sigla (``- PR``, ``/DF``) e nome por extenso.
+
+    Procura PRIMEIRO logo depois do número dos autos. A sigla não pode vir
+    colada numa palavra: `EXIGINDO-SE` (pronome, na ementa) virava Sergipe num
+    acórdão de Canindé - CEARÁ."""
     plano = sem_acento(cabecalho).upper()
-    m = re.search(r"[-/]\s*([A-Z]{2})\b", plano)
-    if m and m.group(1) in UFS:
-        return m.group(1)
-    # STF: nome do estado por extenso, logo após o número.
-    for nome, sigla in sorted(UF_POR_EXTENSO.items(), key=lambda kv: -len(kv[0])):
-        if re.search(rf"\b{re.escape(nome)}\b", plano):
-            return sigla
+    _, fim = numero_principal(cabecalho)
+    janelas = ([plano[fim:fim + 120]] if fim else []) + [plano]
+    for jan in janelas:
+        m = re.search(r"(?<![A-Z])[-/(]\s*([A-Z]{2})\b", jan)
+        if m and m.group(1) in UFS:
+            return m.group(1)
+        # STF/TSE: nome do estado por extenso, logo após o número.
+        for nome, sigla in sorted(UF_POR_EXTENSO.items(), key=lambda kv: -len(kv[0])):
+            if re.search(rf"\b{re.escape(nome)}\b", jan):
+                return sigla
     return None
 
 
@@ -367,6 +465,13 @@ class IndiceCanonico:
                         r.numeros.add(r.numero_proprio)
                         self.por_numero_proprio[r.numero_proprio].append(r)
                 r.uf = (_uf_do_cabecalho(proprio) if proprio else None) or _uf_do_cabecalho(cab)
+                try:
+                    from classes import cadeia, classe_antes_do_numero
+                except ImportError:
+                    from .classes import cadeia, classe_antes_do_numero
+                autos = autos_tst(l["texto"] or "") if r.tribunal == "TST" else None
+                r.cadeia = cadeia(classe_antes_do_numero(autos or proprio or cab))
+                r.principal = r.numero_proprio or numero_principal(proprio or cab)[0]
                 for d in r.numeros:
                     self.por_numero[d].append(r)
             else:
@@ -380,8 +485,14 @@ class IndiceCanonico:
     # -- consulta ----------------------------------------------------------
 
     def candidatos(self, numero_digitos: str, *, tribunal: str | None = None,
-                   uf: str | None = None) -> list[Registro]:
-        """Registros indexados por numero, priorizando autos proprios do TST."""
+                   uf: str | None = None, tribunal_estrito: bool = False) -> list[Registro]:
+        """Registros indexados por numero, priorizando autos proprios do TST.
+
+        `tribunal_estrito`: o tribunal está escrito NA PRÓPRIA citação. Aí um
+        número que só existe em outro tribunal é contradição, não candidato
+        (`HC 123.456 do STF` com o número só no STJ não pode virar `real`). Com o
+        tribunal visto só no contexto, que pode ser outra menção, o filtro
+        continua brando."""
         saida = list(self.por_numero.get(numero_digitos, ()))
         # Um número dos autos próprios é evidência mais forte que um número
         # incidental da ementa. Mantemos todos os registros que julgam os
@@ -390,7 +501,8 @@ class IndiceCanonico:
         if proprios and tribunal in (None, "TST"):
             saida = list(proprios)
         if tribunal:
-            saida = [r for r in saida if r.tribunal == tribunal] or saida
+            filtrado = [r for r in saida if r.tribunal == tribunal]
+            saida = filtrado if (filtrado or tribunal_estrito) else saida
         if uf:
             estreito = [r for r in saida if r.uf == uf]
             if estreito:

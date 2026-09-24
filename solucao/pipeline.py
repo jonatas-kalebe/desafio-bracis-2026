@@ -41,11 +41,24 @@ from extrair import Span, extrair  # noqa: E402
 from indice_cabecalho import IndiceCanonico  # noqa: E402
 from layout import normalizar  # noqa: E402
 
-CONFIANCA_QUASE_CERTA = 0.98
+#: SNAP: confiança alta vai a 1,0. A métrica soma (confiança − y)² sobre os pares
+#: casados, SEM corte (`kaggle_metric._acumular_documento`): só confiança 1,0 em
+#: acerto zera o termo e dá o bônus inteiro (teto 1,1; com 0,98 era 1,09996).
+#: Conta do risco por par: acerto ganha 0,0004 − 0 = 0,0004; erro custa
+#: 1 − 0,9604 = 0,0396. Empata com 99% de acerto na rota — as rotas que recebem
+#: o snap acertam 100% em todos os conjuntos medidos. Mesmo errando, a diferença
+#: no score é da ordem de 1e-4: o F1 é que decide, não a confiança.
+CONFIANCA_QUASE_CERTA = 1.0
+LIMIAR_SNAP = 0.95
 
 
 def confianca_final(dec) -> float:
-    """Confiança da predição final, por rota do classificador."""
+    """Confiança da predição final, por rota do classificador (com snap)."""
+    c = _confianca_rota(dec)
+    return 1.0 if c >= LIMIAR_SNAP else c
+
+
+def _confianca_rota(dec) -> float:
     if dec.rota == "numero:ambiguo" or dec.rota.endswith(":ambigua"):
         return round(dec.confianca, 4)          # ambígua: conservadora, sempre
     if dec.rota in {"numero:unico", "numero:sem_alvo"}:

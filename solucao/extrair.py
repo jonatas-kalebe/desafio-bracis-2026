@@ -78,6 +78,20 @@ CLASSES = [
     "Ação Rescisória", "Agravo Interno Criminal", "Suspensão de Segurança",
     "Recurso de Revista com Agravo", "Agravo de Instrumento em Recurso de Revista",
     "Agravo em Recurso Especial Eleitoral", "Agravo",
+    # CATÁLOGO DA BASE (24/09/2026): toda classe que aparece nos cabeçalhos dos
+    # 996 acórdãos, e toda sigla lida pelos subagentes nos 681 registros
+    # verificados (`neural/cobertura.py`). A fase final cita a MESMA base: classe
+    # da base fora do catálogo é citação perdida por construção.
+    "Recurso Ordinário Eleitoral", "Lista Tríplice", "Tutela Cautelar Antecedente",
+    "Mandado de Segurança Cível", "Representação", "Ação de Investigação Judicial Eleitoral",
+    "Recurso Contra Expedição de Diploma", "Conflito de Jurisdição",
+    "Representação para Declaração de Indignidade/Incompatibilidade",
+    "Representação p/ Declaração de Indignidade/Incompatibilidade",
+    "Cautelar Inominada Criminal", "Pedido de Extensão", "Referendo",
+    "Recurso Ordinário em Mandado de Segurança", "Recurso Ord. em Mandado de Segurança",
+    "Recurso de Embargos", "Embargos",
+    "AgR-segundo", "EDiv", "EDv", "LT", "CJ", "EIN", "RDIO", "Rep", "PExt", "AIJE", "RcED", "RCED",
+    "PC", "MSCiv", "TutCautAnt", "ROEl", "RO-El",
     "AgR-REspe", "AgR-RESPE", "REspe", "RESPE", "AREsp", "AgREsp", "AgInt",
     "EAREsp", "EREsp", "AREspEl", "AREspe", "AgRg", "AgARR", "AgIn", "AgR", "EDcl",
     "AIRR", "RRAg", "SLS", "STA", "SS", "SL",
@@ -108,8 +122,10 @@ def _flexivel(nome: str) -> str:
     # Além do acento, as trocas do OCR do nível 2 que o gabarito oficial mostra
     # DENTRO de citações: `e`→`c` (`Fedcral`, `profcrido`, `dc`) e `i`→`l`
     # (`Júnlor`). Sem elas, `Recurso em Habcas Corpus` perdia a classe.
+    # `c`→`e` também (`Rel` por `Rcl`, `Espeeial`, `Deelaração`): é troca do OCR
+    # do N2 oficial, simétrica à `e`→`c` que já estava aqui.
     grupos = {"a": "[aAáÁãÃâÂ]", "e": "[eEéÉêÊc]", "i": "[iIíÍl]",
-              "o": "[oOóÓõÕôÔ]", "u": "[uUúÚüÜ]", "c": "[cCçÇ]"}
+              "o": "[oOóÓõÕôÔ]", "u": "[uUúÚüÜ]", "c": "[cCçÇe]"}
     saida = []
     for ch in nome:
         # A letra-base decide o grupo: `ã` de `Reclamação` precisa aceitar `a`
@@ -130,11 +146,12 @@ def _ocr_flex(nome: str) -> str:
     `o`/`i`. Só para palavras-âncora e nomes (tribunal, lei, relatoria) — nas
     ~100 classes o custo da alternância não se paga."""
     cons = {"m": "(?:[mM]|rn)", "n": "(?:[nN]|ri|rn)", "h": "[hHb]",
-            "o": "[oOóÓõÕôÔ0]", "i": "[iIíÍl1]"}
+            "o": "[oOóÓõÕôÔ0]", "i": "[iIíÍl1]", "e": "[eEéÉêÊcF]"}
     saida, i = [], 0
     while i < len(nome):
         if nome.startswith("rn", i):
-            saida.append("(?:rn|m)")
+            # `rn` lido como `m`, ou o `n` lido como `ri` (`Interno` -> `Interrio`)
+            saida.append("(?:m|r(?:[nN]|ri|rn))")
             i += 2
             continue
         base = unicodedata.normalize("NFD", nome[i])[0].lower()
@@ -143,8 +160,13 @@ def _ocr_flex(nome: str) -> str:
     return "".join(saida)
 
 
-_ALT_CLASSES = "|".join(sorted((_flexivel(c) for c in CLASSES),
+#: Nome de classe tolerante ao OCR do N2 oficial também nas CONSOANTES
+#: (`Reclarnação`, `AgIrit`, `Fspecial`, `Rcclamação`): siglas de 1–3 letras
+#: ficam exatas (tolerância nelas casaria prosa).
+_ALT_CLASSES = "|".join(sorted(((_ocr_flex(c) if len(c) > 3 else _flexivel(c)) for c in CLASSES),
                                key=len, reverse=True))
+#: Conectivo da cadeia de classes, com o `n` lido como `ri` (`AgIrit rio RMS`).
+_CONECTIVO = r"(?:(?:n|ri|rn)[oa]s?|[ec]m|d[oa])"
 
 #: Número tolerante a ruído: dígitos com pontuação, espaço ou quebra de linha
 #: no meio — é o que casa `1.741. 784` e `5.02.\n0251`.
@@ -171,8 +193,11 @@ _OCR_DIG = r"lIiOoSsgqBbZz"
 #: virava número até o `III` (o `I` é letra de OCR).
 #: A vírgula colada entre dígitos é o ponto de milhar lido pelo OCR (`64,115`);
 #: com espaço depois (`REsp 123, 456`) continua sendo fronteira.
-_NUM = (rf"[\d{_OCR_DIG}](?:[\d{_OCR_DIG}.\-\/ \t\r]|,(?=\d)|\n(?![ \t\r]*\n)){{2,40}}"
-        rf"[\d{_OCR_DIG}](?![A-Za-zÀ-ÿ])")
+#: `·` é o ponto lido pelo OCR (`1.200·256`, `2024·7·00·0000`).
+#: Letra de OCR na ÚLTIMA posição não vem depois de pontuação + espaço: ali ela
+#: é a próxima frase (`…0182. O STF`), não um dígito (`0 0 2 B` continua número).
+_NUM = (rf"[\d{_OCR_DIG}](?:[\d{_OCR_DIG}.·\-\/ \t\r]|,(?=\d)|\n(?![ \t\r]*\n)){{2,40}}"
+        rf"(?:\d|(?<![.,;:]\s)(?<![.,;:]\s\s)[{_OCR_DIG}])(?![A-Za-zÀ-ÿ])")
 
 #: Citação com classe explícita.
 RX_COM_CLASSE = re.compile(
@@ -180,8 +205,11 @@ RX_COM_CLASSE = re.compile(
     rf"\b(?:(?:Segund|Terceir|Quart)[oa]s?\s+)?(?:{_ALT_CLASSES}|{_ABREV_RUIDO})"
     # Encadeamento por preposição (`AgInt no REsp`) ou por hífen, que é a
     # grafia do TSE/STF (`AgR-AC`, `ED-AgR-REspe`, `AgR-RO`).
-    rf"(?:(?:\s*(?:no|na|nos|nas|em|do|da)\s+|\s*-\s*)(?:{_ALT_CLASSES}|{_ABREV_RUIDO}))*"
-    rf"[\s\-]*(?:n?[º°oO]?\.?\s*)?({_NUM})"
+    rf"(?:(?:\s*{_CONECTIVO}\s+|\s*-\s*)(?:{_ALT_CLASSES}|{_ABREV_RUIDO}))*"
+    # `nº` lido `riº`/`n*` pelo OCR
+    rf"[\s\-]*(?:(?:n|ri|rn)?[º°oO*]?\.?\s*)?({_NUM})"
+    # TSE antigo: número + CNJ entre parênteses (`REspe nº 36.038 (43342-43.2009.6.00.0000)`)
+    rf"(?:\s*\(\s*{_NUM}\s*\))?"
     # `|` é a barra lida torta pelo OCR (`64,115| ba`).
     rf"(?:\s*[-/(|]\s*([A-Z]{{2}})\s*\)?)?",
     re.IGNORECASE)
@@ -433,7 +461,33 @@ def extrair(texto: str) -> list[Span]:
     copia, mapa = sem_layout(texto)
     if copia != texto:
         achados += _extrair_em(copia, texto, mapa)
+    copia2, mapa2 = _sem_intrusos(copia, mapa)
+    if copia2 != copia:
+        achados += _extrair_em(copia2, texto, mapa2)
     return _mesclar(achados)
+
+
+#: LINHA INTRUSA (ordem de leitura de PDF em duas colunas): uma linha curta de
+#: prosa, sem dígito e começando em minúscula, cai ENTRE a classe (ou o `nº`) e o
+#: número — `Agravo Regimental na\nconforme se extrai dos autos\nReclamação nº…`.
+#: Só nesse encaixe exato ela é tirada (numa terceira passada); em qualquer outro
+#: lugar a quebra de linha é prosa normal.
+_RX_INTRUSA = re.compile(
+    rf"(?:{_ALT_CLASSES}|{_ABREV_RUIDO}|\bn[º°o]\.?)(?:\s+{_CONECTIVO})?[ \t]*"
+    rf"(\n[ \t]*(?-i:[a-zà-ÿ])[^\n\d]{{3,60}}?[ \t]*)"
+    rf"(?=\n[ \t]*(?:(?:n|ri|rn)?[º°o]\.?\s*\d|\d|TST-|(?:{_CONECTIVO}\s+)?(?:{_ALT_CLASSES})))",
+    re.IGNORECASE)
+
+
+def _sem_intrusos(texto: str, mapa: list[int]) -> tuple[str, list[int]]:
+    cortes = [m.span(1) for m in _RX_INTRUSA.finditer(texto)]
+    if not cortes:
+        return texto, mapa
+    fora = set()
+    for a, b in cortes:
+        fora.update(range(a, b))
+    return ("".join(c for i, c in enumerate(texto) if i not in fora),
+            [x for i, x in enumerate(mapa) if i not in fora])
 
 
 def _extrair_em(texto: str, original: str, mapa: list[int]) -> list[Span]:

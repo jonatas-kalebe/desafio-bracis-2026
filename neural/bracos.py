@@ -59,6 +59,9 @@ _RX_PREFIXO_TRIBUNAL = re.compile(
     re.IGNORECASE)
 
 
+_RX_CONECTIVO_FINAL = re.compile(r"[\s,]+(?:d[oa]s?|n[oa]s?|em|de|pelo|pela)\s*$", re.IGNORECASE)
+
+
 def aparar_ident(texto: str, a: int, b: int) -> tuple[int, int]:
     """Convenção de borda do gabarito para julgado com número: classe + número
     (+ UF). O tribunal DEPOIS do número (`…84.083/RS do Supremo Tribunal
@@ -116,11 +119,30 @@ def _decisao(texto, inicio, fim, familia, indice, forcar_incompleta=False) -> di
             "rota": dec.rota}
 
 
+def conferir_pesos() -> None:
+    """Os pesos vigentes são os do manifesto `neural/PESOS.json` (sha256)? Pesos
+    ficam fora do git: sem esta conferência, a submissão poderia sair de um
+    arquivo trocado sem ninguém ver."""
+    import hashlib
+    import json as _json
+    man = _json.loads((AQUI / "PESOS.json").read_text(encoding="utf-8-sig"))
+    raiz = AQUI.parents[1]
+    for p in man["pesos"]:
+        h = hashlib.sha256()
+        with (raiz / p["caminho"]).open("rb") as fh:
+            for bloco in iter(lambda: fh.read(1 << 24), b""):
+                h.update(bloco)
+        if h.hexdigest() != p["sha256"]:
+            raise RuntimeError(f"peso vigente diferente do manifesto: {p['caminho']}")
+
+
 class Neural:
     def __init__(self, indice, pasta_det=None, pasta_ver=None, com_laya: bool = True):
         from neural import detector as D
         from neural import verificador as V
         self.D = D
+        if pasta_det is None and pasta_ver is None:
+            conferir_pesos()
         self.m, self.tok, self.cfg = D.carregar(pasta=pasta_det or DETECTOR_VIGENTE)
         self.m.to("cuda").eval()
         self.ver = V.Verificador(pasta=pasta_ver or LAYA_VIGENTE) if com_laya else None
@@ -132,7 +154,14 @@ class Neural:
         for c in cs:
             if c["familia"] == "IDENT":
                 c["inicio"], c["fim"] = aparar_ident(texto, c["inicio"], c["fim"])
-        return cs
+            # conectivo solto na borda (`…0000 do`): a citação acaba antes dele
+            m = _RX_CONECTIVO_FINAL.search(texto, c["inicio"], c["fim"])
+            if m and m.start() > c["inicio"]:
+                c["fim"] = m.start()
+            # a citação nunca termina NO MEIO de um número (`…00.000|0`): estende
+            while 0 < c["fim"] < len(texto) and texto[c["fim"] - 1].isdigit() and texto[c["fim"]].isdigit():
+                c["fim"] += 1
+        return [c for c in cs if c["fim"] > c["inicio"]]
 
     def decidir(self, texto, cands) -> list[dict]:
         probs = self.ver.probs(texto, [(c["inicio"], c["fim"]) for c in cands])
@@ -176,6 +205,14 @@ class Neural:
             b, _ = sabotar_neural(b, [], sabotagem)
         return self.decidir(texto, [{**c, "origem": "neural"} for c in b])
 
+    def prever_cabeca_a(self, texto: str) -> list[dict]:
+        """A cabeça A ISOLADA: recebe as marcas das regras, mas só os spans DELA
+        seguem (sem os spans das regras, sem a cabeça B). Mede a refinadora sozinha
+        — o portão de regressão exige que ela também não piore."""
+        marcas = [(s.inicio, s.fim) for s in extrair(texto)]
+        a = self.candidatos(texto, marcas, cabeca="A")
+        return self.decidir(texto, [{**c, "origem": "neural"} for c in a])
+
 
 def _iou(a, b):
     inter = max(0, min(a[1], b[1]) - max(a[0], b[0]))
@@ -183,9 +220,18 @@ def _iou(a, b):
     return inter / uni if uni else 0.0
 
 
+def _sorteio_do_span(base: int, inicio: int) -> random.Random:
+    """Sorteio da sabotagem de UM span: depende só do documento e da posição do
+    span. Com um fluxo sequencial, um span a mais ou a menos em qualquer lugar do
+    documento mudava a sabotagem de TODOS os seguintes (o portão media sorteio)."""
+    return random.Random(f"{base}:{inicio}")
+
+
 def sabotar_regras(spans, texto, rng: random.Random, p_apagar=0.3, p_cortar=0.3):
     out = []
+    base = rng.getrandbits(32)
     for s in spans:
+        rng = _sorteio_do_span(base, s.inicio)
         r = rng.random()
         if r < p_apagar:
             continue
@@ -204,7 +250,9 @@ def sabotar_neural(b: list[dict], a: list[dict], rng: random.Random,
     lê mal um trecho as duas erram ali."""
     a = list(a)
     saida_b = []
+    base = rng.getrandbits(32)
     for c in b:
+        rng = _sorteio_do_span(base, c["inicio"])
         r = rng.random()
         vizinhos = [x for x in a if _sobrepoe(x, c)]
         if r < p_apagar:
@@ -322,6 +370,11 @@ def arbitrar(texto: str, todos: list[dict]) -> list[dict]:
             # regra pura só quando a regra venceu sozinha (bordas que nenhuma cabeça confirmou)
             apoio = {y["origem"] for y in g if (y["inicio"], y["fim"]) == (c["inicio"], c["fim"])}
             c = {**c, "apoio": sorted(apoio & {"regra", "A", "B"})}
+            # Mesmo span da regra: a FAMÍLIA é a da regra (ela sabe qual padrão
+            # casou). O consenso A==B dava a família: `AR 2785` (ação rescisória)
+            # lido LEI pelas cabeças virava "lei sem norma" em vez do `real`.
+            if regra is not None and (regra["inicio"], regra["fim"]) == (c["inicio"], c["fim"]):
+                c["familia"] = regra["familia"]
             if "regra" in origens and apoio == {"regra"}:
                 return {**c, "origem": "regra"}
             return {**c, "origem": "regra+neural" if "regra" in origens else "neural"}

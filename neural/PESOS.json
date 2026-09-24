@@ -1,0 +1,22 @@
+﻿{
+    "versao":  "campea-2026-09-23",
+    "commit_codigo":  "722060d",
+    "pesos":  [
+                  {
+                      "caminho":  "artifacts/bracis_detector_v3/detector.pt",
+                      "sha256":  "3d009c170b05c3859b6ee74e3341580f9eaca86402393558a7f8db8745890fe5",
+                      "bytes":  1227864954
+                  },
+                  {
+                      "caminho":  "artifacts/bracis_detector_v3/config.json",
+                      "sha256":  "396e1fe3c77151e2adfc81ae1c500cd71eff76c29bd36077b1d9f34d68dcc351",
+                      "bytes":  358
+                  },
+                  {
+                      "caminho":  "artifacts/bracis_laya_v3/model.safetensors",
+                      "sha256":  "bcceedeedc54578bea1aa1fda74022f0201a3b819ce9fe39e00c3f65d209143c",
+                      "bytes":  1287653720
+                  }
+              ],
+    "nota":  "Pesos fora do git (ver HANDOFF §8.4). neural.bracos confere estes sha256 ao carregar os pesos vigentes."
+}

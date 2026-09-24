@@ -105,6 +105,8 @@ def montar(peca: str, citacoes: list[dict], rng: random.Random, nivel: int,
                       "inicio": len(texto), "fim": len(texto) + len(s), "op": op,
                       "texto_limpo": c["texto"]})
         texto += s
+        if c.get("sufixo"):                  # fica FORA do span (`Rcl 61.865` + ` do STJ`)
+            texto += c["sufixo"]
     if nivel == 2 and rng.random() < 0.4:
         texto = R.quebrar_linhas(texto, rng.randint(35, 70), rng, jitter=4)   # layout em colunas
     elif rng.random() < 0.7:

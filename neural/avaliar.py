@@ -33,8 +33,16 @@ CONJUNTOS = {
     "bench_normal": RAIZ / "dados_bracis" / "neural" / "bench_normal",
     "bench_extremo": RAIZ / "dados_bracis" / "neural" / "bench_extremo",
     "so_conjunto": RAIZ / "dados_bracis" / "neural" / "so_conjunto",
+    "cobertura": RAIZ / "dados_bracis" / "neural" / "cobertura",
+    "estresse_v3": RAIZ / "dados_bracis" / "neural" / "estresse_v3",
+    "cobertura_v5": RAIZ / "dados_bracis" / "neural" / "cobertura_v5",
+    "estresse_v3_v5": RAIZ / "dados_bracis" / "neural" / "estresse_v3_v5",
+    "estresse_v4": RAIZ / "dados_bracis" / "neural" / "estresse_v4",
     # Lacrado até a medição final (23/09/2026); depois dela, GASTO.
     "cego_v4": RAIZ / "dados_bracis" / "cego_v4",
+    # Lacrado até a medição única de 24/09/2026 (60 docs, 472 citações, registros
+    # que nenhum cego tinha usado); depois dela, GASTO e entra na cobertura.
+    "cego_v5": RAIZ / "dados_bracis" / "cego_v5",
 }
 MEDIDAS = RAIZ / "dados_bracis" / "neural" / "medidas"
 
@@ -64,10 +72,13 @@ def main() -> int:
             t0 = time.time()
             # Mesmas sementes em todos os braços: `regras_sab` sofre EXATAMENTE a
             # sabotagem que o híbrido `sabotado` sofre, e `neural_sab` a de `sab_neural`.
-            rng = random.Random(1234)
-            rng_n = random.Random(4321)
+            # Semente POR DOCUMENTO (desde c12): com um fluxo único, mudar o número
+            # de spans de UM documento deslocava a sabotagem de todos os seguintes
+            # (c12: 49 docs mudaram por isso) e o portão media ruído de sorteio.
             pred = {}
             for d in docs:
+                rng = random.Random(f"1234:{d}")
+                rng_n = random.Random(f"4321:{d}")
                 texto = texto_do_documento(d, raiz)
                 if braco == "regras":
                     pred[d] = prever_regras(texto, indice)
@@ -75,6 +86,8 @@ def main() -> int:
                     pred[d] = prever_regras_sabotadas(texto, indice, rng)
                 elif braco == "neural":
                     pred[d] = neural.prever(texto)
+                elif braco == "cabeca_a":
+                    pred[d] = neural.prever_cabeca_a(texto)
                 elif braco == "neural_sab":
                     pred[d] = neural.prever(texto, sabotagem=rng_n)
                 elif braco == "hibrido":

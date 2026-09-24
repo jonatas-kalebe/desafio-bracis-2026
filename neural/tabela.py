@@ -15,7 +15,8 @@ sys.path.insert(0, str(AQUI.parent / "solucao"))
 
 from neural.avaliar import CONJUNTOS, MEDIDAS  # noqa: E402
 
-ORDEM = ["regras", "regras_sab", "neural", "neural_sab", "hibrido", "sabotado", "sab_neural", "sab_ambos"]
+ORDEM = ["regras", "regras_sab", "neural", "cabeca_a", "neural_sab", "hibrido", "sabotado", "sab_neural",
+         "sab_ambos"]
 
 
 def main() -> int:

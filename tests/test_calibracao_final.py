@@ -29,3 +29,10 @@ def test_norma_ambigua_permanece_conservadora():
 
 def test_incompleta_generica_recebe_calibracao_final():
     assert confianca_final(decisao("incompleta", "generica", 0.85)) == CONFIANCA_QUASE_CERTA
+
+
+def test_snap_confianca_alta_vai_a_um():
+    # Só 1,0 em acerto zera o termo de Brier (teto 1,1); 0,98 deixava 1,09996.
+    assert CONFIANCA_QUASE_CERTA == 1.0
+    assert confianca_final(decisao("real", "rota_qualquer", 0.96)) == 1.0
+    assert confianca_final(decisao("real", "rota_qualquer", 0.90)) == 0.90
