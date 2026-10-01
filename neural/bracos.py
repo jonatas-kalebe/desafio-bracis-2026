@@ -12,6 +12,7 @@ sobrevivência do híbrido quando um braço falha.
 """
 from __future__ import annotations
 
+import os
 import random
 import re
 import sys
@@ -42,7 +43,9 @@ def _tem_ano(trecho: str) -> bool:
 
 
 #: Pesos vigentes (promovidos em 23/09/2026 pela rodada r12 de `neural.avaliar`).
-_ARTEFATOS = AQUI.parents[1] / "artifacts"
+#: `BRACIS_ARTEFATOS` ou `<raiz>/artifacts` (no repositório standalone, `<repo>/artifacts`).
+_ARTEFATOS = (Path(os.environ["BRACIS_ARTEFATOS"]) if os.environ.get("BRACIS_ARTEFATOS")
+              else AQUI.parents[1] / "artifacts")
 DETECTOR_VIGENTE = _ARTEFATOS / "bracis_detector_v3"
 LAYA_VIGENTE = _ARTEFATOS / "bracis_laya_v3"
 
@@ -126,10 +129,12 @@ def conferir_pesos() -> None:
     import hashlib
     import json as _json
     man = _json.loads((AQUI / "PESOS.json").read_text(encoding="utf-8-sig"))
-    raiz = AQUI.parents[1]
     for p in man["pesos"]:
         h = hashlib.sha256()
-        with (raiz / p["caminho"]).open("rb") as fh:
+        arq = _ARTEFATOS / Path(p["caminho"]).relative_to("artifacts")
+        if not arq.is_file():
+            raise FileNotFoundError(f"peso ausente: {arq} (rode `python baixar_pesos.py`)")
+        with arq.open("rb") as fh:
             for bloco in iter(lambda: fh.read(1 << 24), b""):
                 h.update(bloco)
         if h.hexdigest() != p["sha256"]:
@@ -144,7 +149,7 @@ class Neural:
         if pasta_det is None and pasta_ver is None:
             conferir_pesos()
         self.m, self.tok, self.cfg = D.carregar(pasta=pasta_det or DETECTOR_VIGENTE)
-        self.m.to("cuda").eval()
+        self.m.to(D.DEV).eval()
         self.ver = V.Verificador(pasta=pasta_ver or LAYA_VIGENTE) if com_laya else None
         self.indice = indice
 

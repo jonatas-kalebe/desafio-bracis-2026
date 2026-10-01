@@ -1,22 +1,29 @@
-﻿{
-    "versao":  "campea-2026-09-23",
-    "commit_codigo":  "722060d",
-    "pesos":  [
-                  {
-                      "caminho":  "artifacts/bracis_detector_v3/detector.pt",
-                      "sha256":  "3d009c170b05c3859b6ee74e3341580f9eaca86402393558a7f8db8745890fe5",
-                      "bytes":  1227864954
-                  },
-                  {
-                      "caminho":  "artifacts/bracis_detector_v3/config.json",
-                      "sha256":  "396e1fe3c77151e2adfc81ae1c500cd71eff76c29bd36077b1d9f34d68dcc351",
-                      "bytes":  358
-                  },
-                  {
-                      "caminho":  "artifacts/bracis_laya_v3/model.safetensors",
-                      "sha256":  "bcceedeedc54578bea1aa1fda74022f0201a3b819ce9fe39e00c3f65d209143c",
-                      "bytes":  1287653720
-                  }
-              ],
-    "nota":  "Pesos fora do git (ver HANDOFF §8.4). neural.bracos confere estes sha256 ao carregar os pesos vigentes."
+{
+    "versao": "campea-2026-09-23",
+    "commit_codigo": "722060d",
+    "hf_repo": "jonathon6924/bracis2026-caca-alucinacoes",
+    "hf_revisao": "696de6bc532322547261444e2fd0f7e90ef57194",
+    "pesos": [
+        {"caminho": "artifacts/bracis_detector_v3/detector.pt",
+         "sha256": "3d009c170b05c3859b6ee74e3341580f9eaca86402393558a7f8db8745890fe5", "bytes": 1227864954},
+        {"caminho": "artifacts/bracis_detector_v3/config.json",
+         "sha256": "396e1fe3c77151e2adfc81ae1c500cd71eff76c29bd36077b1d9f34d68dcc351", "bytes": 358},
+        {"caminho": "artifacts/bracis_laya_v3/model.safetensors",
+         "sha256": "bcceedeedc54578bea1aa1fda74022f0201a3b819ce9fe39e00c3f65d209143c", "bytes": 1287653720},
+        {"caminho": "artifacts/v1_campeao/encoder/config.json",
+         "sha256": "434b47dcfe6956ccdce419497c6fe891bb4a51c7416ceb69195cefa8354547f5", "bytes": 1981},
+        {"caminho": "artifacts/v1_campeao/encoder/tokenizer.json",
+         "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f", "bytes": 34363188},
+        {"caminho": "artifacts/v1_campeao/encoder/tokenizer_config.json",
+         "sha256": "dee409d0eb5d21b8916154db920d557d0d7cc3297af900d704b13e909b4c175e", "bytes": 599},
+        {"caminho": "artifacts/bracis_laya_v3/rl_agent_config.json",
+         "sha256": "25061739243b617ad88d1219ba6f8a9c86c5881ca28df024fa2d9b3b2fcc30c6", "bytes": 472},
+        {"caminho": "artifacts/bracis_laya_v3/encoder/config.json",
+         "sha256": "83f6916d13ef0f556ac461f28308dc2bffa7ebeadee8ec9e2db5812020ea5bb4", "bytes": 1938},
+        {"caminho": "artifacts/bracis_laya_v3/tokenizer/tokenizer.json",
+         "sha256": "609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f", "bytes": 34363188},
+        {"caminho": "artifacts/bracis_laya_v3/tokenizer/tokenizer_config.json",
+         "sha256": "6c6b2d8e3c84ce0e671c129cd6b374b235d6f9863042a5836358d00a89bbb5a1", "bytes": 524}
+    ],
+    "nota": "Pesos fora do git: `python baixar_pesos.py` baixa do Hugging Face (hf_repo) na revisão FIXA hf_revisao e confere estes sha256; neural.bracos confere de novo ao carregar."
 }

@@ -21,6 +21,65 @@ score_final = (N1 + 2·N2) / 3
 - O teto é **1,1**: F1 = 1, τ = 0 e confiança 1,0 em todo acerto. O Brier não
   tem corte.
 
+## Execução na avaliação final
+
+Ponto de entrada único: recebe o `.db` (formato original) e a pasta com os
+`<documento_id>.txt`, e escreve o CSV da submissão (`documento_id,citacoes`).
+
+### Com Docker (recomendado)
+
+```bash
+docker build -t caca-alucinacoes .
+docker run --rm --gpus all --network none \
+    -v /caminho/dados:/dados -v /caminho/saida:/saida \
+    caca-alucinacoes /dados/desafio1_bracis.db /dados/txt /saida/submission.csv
+```
+
+O `docker build` é o único passo que usa internet: instala os pacotes fixados em
+`requirements.txt` e baixa os pesos do Hugging Face
+([`jonathon6924/bracis2026-caca-alucinacoes`](https://huggingface.co/jonathon6924/bracis2026-caca-alucinacoes))
+na **revisão fixa** gravada em `neural/PESOS.json`, conferindo o sha256 de cada
+arquivo. A execução roda sem rede (`--network none`), com `HF_HUB_OFFLINE=1`.
+
+### Sem Docker
+
+Python 3.12 e GPU NVIDIA (driver com CUDA 12.6+):
+
+```bash
+pip install -r requirements.txt
+python baixar_pesos.py          # -> ./artifacts (única etapa com internet)
+bash run.sh <caminho_db> <pasta_txt> <arquivo_saida>
+```
+
+### Requisitos e comportamento
+
+- **GPU:** bem abaixo do limite de 24 GB — a solução foi desenvolvida e medida
+  numa RTX 4060 Ti de 8 GB (~50 s para os 26 documentos de desenvolvimento,
+  incluindo a carga dos modelos e a conferência de sha256). Sem GPU, o mesmo
+  código roda em CPU (mais lento).
+- **Disco:** imagem de ~10 GB (PyTorch com CUDA + 2,5 GB de pesos).
+- **Pré-processamento do `.db`:** todo o "enriquecimento" é refeito a cada
+  execução, em memória, a partir do `.db` recebido (`solucao/indice_cabecalho.py`):
+  números próprios e cadeia de classes de cada acórdão, e as tabelas de súmulas
+  e dispositivos de lei lidas do cabeçalho de cada registro ("Súmula n. 83 do
+  STJ", "Artigo 276 da Lei nº 4.737, de …"), em `normativos.carregar_da_base`.
+  Nada vem do db de desenvolvimento; uma lei que não existia nele (ex.: Lei
+  9.504/1997) passa a ser reconhecida quando a base nova a traz.
+- **Determinismo:** só inferência, `eval()`, sementes fixas, sem amostragem.
+- **Rede de segurança:** se o braço neural não carregar ou falhar num documento,
+  aquele documento sai pelas regras (CPU) com um aviso em stderr, em vez de a
+  execução parar.
+- **Teste de fumaça sem dado da organização:** `fumaca/montar_fumaca.py` cria
+  uma base e textos sintéticos no mesmo esquema; o workflow
+  `.github/workflows/container.yml` constrói a imagem do zero e roda o ponto de
+  entrada sem rede sobre eles a cada push.
+
+```bash
+python fumaca/montar_fumaca.py /tmp/fumaca
+bash run.sh /tmp/fumaca/base.db /tmp/fumaca/txt /tmp/fumaca/saida.csv
+python fumaca/montar_fumaca.py --conferir /tmp/fumaca/saida.csv
+```
+
 ## Resultado (24/09/2026)
 
 | Conjunto | Nota do híbrido |
@@ -86,10 +145,12 @@ sorteada por span, então uma mudança num documento não mexe no sorteio dos
 outros. Como prova final, a submissão regerada pela campeã c12 sai **byte a
 byte igual** à anterior.
 
-## Como reproduzir
+## Desenvolvimento: testes, métrica e portão
 
-Use Python 3.12 com `torch` e `transformers` para o híbrido; as regras rodam só
-com CPU. Rode a partir de `bracis/`:
+Para medir, os insumos de desenvolvimento do desafio (`desafio1_bracis.db`,
+`goldenset.csv`, `txt/`, `kaggle_metric.py`) vão na raiz do repositório ou numa
+pasta apontada por `BRACIS_DADOS`. Use Python 3.12 com `torch` e `transformers`
+para o híbrido; as regras rodam só com CPU. Rode a partir da raiz:
 
 ```bash
 python -m pytest testes tests -q
@@ -100,8 +161,10 @@ python -m neural.avaliar --rotulo cN --bracos regras,neural,cabeca_a,hibrido,sab
 python -m neural.portao --base c12 --candidato cN
 ```
 
-Os pesos (detector v3 e Laya v3, cerca de 1,2 GB cada) não vão para o git. Os
-sha256 deles estão em `neural/PESOS.json` e são conferidos na carga.
+Os pesos (detector v3 e Laya v3, cerca de 1,2 GB cada) não vão para o git:
+`python baixar_pesos.py` os baixa do Hugging Face na revisão fixa. Os sha256
+estão em `neural/PESOS.json` e são conferidos no download e de novo na carga.
+O pacote `laya_b/` é a cópia do carregador da Laya usado na inferência.
 
 ## Política de dados
 

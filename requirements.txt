@@ -1,0 +1,15 @@
+# Ambiente da execução (o mesmo que produziu a submissão de referência).
+# torch com CUDA 12.6 vem do índice do PyTorch.
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.14.0+cu126
+transformers==5.16.1
+tokenizers==0.23.1
+safetensors==0.8.0
+huggingface_hub==1.28.0
+laya==0.3.5
+numpy==2.5.2
+accelerate==1.14.0
+regex==2026.9.3
+PyYAML==6.0.3
+tqdm==4.70.0
+pandas==3.0.5

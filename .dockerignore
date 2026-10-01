@@ -1,0 +1,13 @@
+.git
+.github
+**/__pycache__
+**/*.pyc
+artifacts
+entregas
+medidas
+neural/medidas
+txt
+*.db
+*.csv
+!sample_submission.csv
+goldenset.csv

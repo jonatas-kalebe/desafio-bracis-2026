@@ -63,6 +63,15 @@ DISPOSITIVOS: dict[int, tuple[str, str]] = {
     28893055: ("373", "CPC"),
 }
 
+#: As duas tabelas acima são a leitura do db de DESENVOLVIMENTO. A avaliação
+#: final roda sobre OUTRO .db (e-mail da organização, 29/09/2026), então
+#: `carregar_da_base` as refaz a partir dos registros `sumula`/`dispositivo` do
+#: db recebido, pelo cabeçalho de cada um ("Súmula n. 83 do STJ", "Artigo 276 da
+#: Lei nº 4.737, de 15 de julho de 1965"). As leituras fixas ficam só como
+#: reserva para um id conhecido cujo cabeçalho não seja legível.
+_SUMULAS_DEV = dict(SUMULAS)
+_DISPOSITIVOS_DEV = dict(DISPOSITIVOS)
+
 #: Como cada lei é escrita nas citações. Ordem importa: o casamento é pelo
 #: padrão mais longo primeiro, senão "CP" casaria dentro de "CPC".
 def _ocr(literal: str) -> str:
@@ -163,7 +172,144 @@ def lei_citada(trecho: str) -> str | None:
     for padrao, sigla in NOMES_DE_LEI:
         if re.search(padrao, p):
             return sigla
+    return _lei_generica(p)
+
+
+# ------------------------------------------------------------------ base recebida
+#
+# Leis que não estão em NOMES_DE_LEI ganham uma sigla GENÉRICA pelo número
+# (`LEI9504`, `LC35`, `DEC1234`). Só são reconhecidas numa citação quando a base
+# recebida tem um dispositivo dessa lei: sem isso, a leitura é exatamente a de
+# antes (a lei fica "nomeada mas fora da base"), e nada muda no db de
+# desenvolvimento, que só tem as leis de NOMES_DE_LEI.
+
+_SIGLAS_FIXAS = frozenset(s for _, s in NOMES_DE_LEI)
+#: Número da lei (só dígitos) -> sigla fixa. `1002` é o CPPM, que a leitura
+#: robusta já conhece por nome.
+_SIGLA_POR_NUMERO = {"13105": "CPC", "3689": "CPP", "1001": "CPM", "1002": "CPPM",
+                     "8078": "CDC", "5452": "CLT", "4737": "CE", "10406": "CC"}
+#: Nome popular -> sigla genérica (sobre `_plano`). Só vale se a base tiver a lei.
+_APELIDOS = [(re.compile(p), s) for p, s in (
+    (r"codigo de processo penal militar|\bcppm\b", "CPPM"),
+    (r"codigo penal(?! militar)|\bcp\b", "LEI2848"),
+    (r"codigo tributario nacional|\bctn\b", "LEI5172"),
+    (r"estatuto da crianca e do adolescente|\beca\b", "LEI8069"),
+    (r"lei das eleicoes", "LEI9504"),
+    (r"lei dos partidos politicos", "LEI9096"),
+    (r"lei de execucao penal|\blep\b", "LEI7210"),
+    (r"lei maria da penha", "LEI11340"),
+    (r"lei de improbidade", "LEI8429"),
+    (r"lei de drogas|lei antidrogas", "LEI11343"),
+    (r"codigo de transito brasileiro|\bctb\b", "LEI9503"),
+    (r"estatuto do idoso|estatuto da pessoa idosa", "LEI10741"),
+    (r"lei dos juizados especiais", "LEI9099"),
+    (r"lei do mandado de seguranca", "LEI12016"),
+    (r"lei de introducao as normas do direito brasileiro|\blindb\b", "LEI4657"),
+    (r"lei da acao civil publica", "LEI7347"),
+    (r"estatuto da (?:advocacia|oab)", "LEI8906"),
+    (r"lei organica da magistratura|\bloman\b", "LC35"),
+    (r"lei de responsabilidade fiscal|\blrf\b", "LC101"),
+)]
+_NUM_LEI = r"(\d{1,3}(?:[.,]?\d{3})?)\b"
+_RX_LEI_GENERICA = re.compile(
+    rf"\b(?:(decreto\s*-\s*{_ocr('lei')})|({_ocr('lei')}\s*{_ocr('complementar')})|({_ocr('lei')})|({_ocr('decreto')}))"
+    rf"\s*(?:n\S{{0,2}}\s*)?{_NUM_LEI}")
+
+
+def _sigla_de_lei(tipo: str, numero: str) -> str:
+    """`tipo` em {lei, lc, decreto}; `numero` com ou sem pontuação."""
+    d = re.sub(r"\D", "", numero).lstrip("0")
+    if tipo == "lc":
+        return f"LC{d}"
+    if tipo == "decreto":
+        return f"DEC{d}"
+    return _SIGLA_POR_NUMERO.get(d, f"LEI{d}")
+
+
+def _siglas_extras() -> set[str]:
+    return {s for _, s in DISPOSITIVOS.values()} - _SIGLAS_FIXAS
+
+
+def _lei_generica(p: str) -> str | None:
+    extras = _siglas_extras()
+    if not extras:
+        return None
+    for rx, sigla in _APELIDOS:
+        if sigla in extras and rx.search(p):
+            return sigla
+    for m in _RX_LEI_GENERICA.finditer(p):
+        tipo = "lc" if m.group(2) else "decreto" if m.group(4) else "lei"
+        sigla = _sigla_de_lei(tipo, m.group(5))
+        if sigla in extras:
+            return sigla
     return None
+
+
+_RX_CAB_SUMULA = re.compile(
+    r"s[úu]mula\s+(vinculante\s+)?(?:n[º°o]?\.?\s*)?(\d{1,4})\b(?:\s+d[oa]\s+([A-Za-z]{2,5})\b)?", re.IGNORECASE)
+_RX_RODAPE_SUMULA = re.compile(r"\(\s*S[ÚU]MULA\s+(VINCULANTE\s+)?(\d{1,4})\s*,", re.IGNORECASE)
+_RX_CAB_ARTIGO = re.compile(r"^\s*art(?:igo)?\.?\s*(\d{1,3}(?:\.?\d{3})*)", re.IGNORECASE)
+
+
+def ler_sumula(texto: str, tribunal: str | None) -> tuple[str, int, bool] | None:
+    """`(tribunal, numero, vinculante)` de um registro `sumula`, ou None."""
+    linha = (texto or "").strip().split("\n", 1)[0]
+    m = _RX_CAB_SUMULA.match(linha) or _RX_RODAPE_SUMULA.search(texto or "")
+    if not m:
+        return None
+    trib = (tribunal or (m.group(3) if m.re is _RX_CAB_SUMULA else None) or "").upper()
+    if trib not in ("STF", "STJ", "TST", "TSE", "STM"):
+        return None
+    return trib, int(m.group(2)), bool(m.group(1))
+
+
+def ler_dispositivo(texto: str) -> tuple[str, str] | None:
+    """`(artigo, sigla)` de um registro `dispositivo`, pela 1ª linha
+    ("Artigo 7º da Constituição Federal de 1988"), ou None."""
+    linha = _plano((texto or "").strip().split("\n", 1)[0])
+    m = _RX_CAB_ARTIGO.match(linha)
+    if not m:
+        return None
+    artigo = _numero_artigo(m.group(1))
+    resto = linha[m.end():]
+    if re.search(r"\bconstituicao\b", resto):
+        return artigo, "CF"
+    for rx, tipo in ((r"decreto\s*-\s*lei", "lei"), (r"lei\s+complementar", "lc"),
+                     (r"\blei\b", "lei"), (r"\bdecreto\b", "decreto")):
+        mm = re.search(rx + r"\s*(?:n\S{0,2}\s*)?(\d{1,3}(?:[.,]?\d{3})?)\b", resto)
+        if mm:
+            return artigo, _sigla_de_lei(tipo, mm.group(1))
+    return None
+
+
+def carregar_da_base(registros) -> dict:
+    """Refaz SUMULAS e DISPOSITIVOS a partir dos registros não-acórdão da base
+    recebida: iterável de `(id, natureza, tribunal, texto)`. Id sem cabeçalho
+    legível usa a leitura fixa do db de desenvolvimento, se houver; senão fica
+    de fora (e um aviso vai para o relatório). Devolve esse relatório."""
+    sumulas: dict[int, tuple[str, int, bool]] = {}
+    dispositivos: dict[int, tuple[str, str]] = {}
+    ilegiveis: list[int] = []
+    for id_, natureza, tribunal, texto in registros:
+        id_ = int(id_)
+        if natureza == "sumula":
+            lido = ler_sumula(texto, tribunal) or _SUMULAS_DEV.get(id_)
+            if lido:
+                sumulas[id_] = lido
+            else:
+                ilegiveis.append(id_)
+        elif natureza == "dispositivo":
+            lido = ler_dispositivo(texto) or _DISPOSITIVOS_DEV.get(id_)
+            if lido:
+                dispositivos[id_] = lido
+            else:
+                ilegiveis.append(id_)
+    SUMULAS.clear()
+    SUMULAS.update(sumulas)
+    DISPOSITIVOS.clear()
+    DISPOSITIVOS.update(dispositivos)
+    return {"sumulas": len(sumulas), "dispositivos": len(dispositivos), "ilegiveis": ilegiveis,
+            "siglas_novas": sorted(_siglas_extras())}
 
 
 #: O trecho NOMEIA uma lei (mesmo que não seja uma das nossas)? Usado só quando
@@ -327,6 +473,13 @@ def _lei_robusta(c: str) -> str | None:
     for num, sigla in _LEI_NUMERO.items():
         for mm in re.finditer(num, c):
             if _dist_sub(_dobrar("lei"), _dobrar(c[max(0, mm.start() - 6):mm.start()])) <= 1:
+                return sigla
+    # Lei fora da lista fixa, só se a base recebida tiver dispositivo dela.
+    extras = _siglas_extras()
+    if extras:
+        for mm in re.finditer(r"le[il1](complementar)?_?(\d{2,6})", c):
+            sigla = _sigla_de_lei("lc" if mm.group(1) else "lei", mm.group(2))
+            if sigla in extras:
                 return sigla
     return None
 

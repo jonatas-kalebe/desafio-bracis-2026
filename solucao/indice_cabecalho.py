@@ -438,8 +438,11 @@ class IndiceCanonico:
         self.normativos: list[Registro] = []
 
     def construir(self) -> "IndiceCanonico":
+        if not self.caminho.is_file():
+            raise FileNotFoundError(f"base não encontrada: {self.caminho}")
         con = sqlite3.connect(str(self.caminho))
         con.row_factory = sqlite3.Row
+        normativos_brutos = []
         for l in con.execute(
             "select documento_id, id, tribunal, ano, relator, natureza, tipo, texto "
             "from documentos"
@@ -478,8 +481,15 @@ class IndiceCanonico:
                 # Súmulas e dispositivos são o ALVO da resolução, não texto que
                 # cita. São 18: cabem em memória e casam por texto normalizado.
                 self.normativos.append(r)
+                normativos_brutos.append((r.id_canonico, r.natureza, r.tribunal, l["texto"] or ""))
             self.registros[r.documento_id] = r
         con.close()
+        # Súmulas e dispositivos da base RECEBIDA (não os do db de desenvolvimento).
+        try:
+            import normativos
+        except ImportError:
+            from . import normativos
+        self.relatorio_normativos = normativos.carregar_da_base(normativos_brutos)
         return self
 
     # -- consulta ----------------------------------------------------------

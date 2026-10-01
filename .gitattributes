@@ -1,0 +1,3 @@
+# Scripts executados no Linux do avaliador: sempre LF.
+*.sh text eol=lf
+Dockerfile text eol=lf

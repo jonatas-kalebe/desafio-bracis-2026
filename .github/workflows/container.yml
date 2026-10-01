@@ -1,0 +1,32 @@
+# Prova em máquina limpa: constrói a imagem do zero (pacotes + pesos do Hugging
+# Face na revisão fixa) e roda o ponto de entrada SEM rede sobre uma base
+# sintética (fumaca/). O runner não tem GPU: o mesmo código cai para CPU.
+name: container
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  fumaca:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: liberar disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af
+          df -h /
+      - uses: actions/checkout@v4
+      - name: build (pacotes + pesos na revisão fixa, sha256 conferido)
+        run: docker build -t caca-alucinacoes .
+      - name: base e textos sintéticos
+        run: python3 fumaca/montar_fumaca.py /tmp/fumaca
+      - name: execução offline (--network none)
+        run: |
+          docker run --rm --network none -v /tmp/fumaca:/dados caca-alucinacoes \
+            /dados/base.db /dados/txt /dados/saida.csv
+          cat /tmp/fumaca/saida.csv
+      - name: conferir a saída
+        run: python3 fumaca/montar_fumaca.py --conferir /tmp/fumaca/saida.csv

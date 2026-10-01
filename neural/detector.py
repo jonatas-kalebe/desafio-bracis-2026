@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 import time
@@ -27,8 +28,13 @@ RAIZ = AQUI.parents[1]
 sys.path.insert(0, str(AQUI.parent))
 sys.path.insert(0, str(AQUI.parent / "solucao"))
 
-BASE = RAIZ / "artifacts" / "v1_campeao"            # encoder DAPT (dentro do modelo.pt) + tokenizer
-SAIDA = RAIZ / "artifacts" / "bracis_detector_v2"
+#: Pasta dos pesos: `BRACIS_ARTEFATOS` ou `<raiz>/artifacts` (no repositório
+#: standalone, `<repo>/artifacts`, preenchida por `baixar_pesos.py`).
+ARTEFATOS = Path(os.environ["BRACIS_ARTEFATOS"]) if os.environ.get("BRACIS_ARTEFATOS") else RAIZ / "artifacts"
+BASE = ARTEFATOS / "v1_campeao"            # encoder DAPT (dentro do modelo.pt) + tokenizer
+SAIDA = ARTEFATOS / "bracis_detector_v2"
+#: GPU quando houver (a avaliação oficial tem); CPU só para teste de fumaça.
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
 TREINO = RAIZ / "dados_bracis" / "neural" / "treino.jsonl"
 
 FAMILIAS = ["IDENT", "NORMA", "GENER"]
@@ -255,7 +261,7 @@ def salvar(m, cfg, saida: Path = SAIDA):
 
 @torch.no_grad()
 def prever(m, tok, texto: str, marcas=None, *, cabeca="B", max_len=256, stride=64,
-           dev="cuda", batch=16) -> list[dict]:
+           dev=DEV, batch=16) -> list[dict]:
     """Spans por caractere: [{inicio, fim, familia, score}] — média das janelas sobrepostas."""
     js = janelas_doc(tok, texto, None, marcas or [], max_len, stride)
     enc_len = js[-1]["ini"] + len(js[-1]["offs"])
