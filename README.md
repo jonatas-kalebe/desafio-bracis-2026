@@ -139,8 +139,8 @@ de pós-OCR e de extração de PDF:
 
 `python -m neural.portao --base cN --candidato cM`: uma versão nova só substitui a
 campeã se **nenhum** braço protegido piorar em **nenhum** conjunto. Os braços
-protegidos são regras, neural, cabeça A, híbrido, sabotado e sab_neural; os
-conjuntos são os 14 da tabela em `HANDOFF_2026-09-23.md`. A sabotagem é
+protegidos são regras, neural, cabeça A, híbrido, sabotado e sab_neural, em 14
+conjuntos (oficial, cegos, bancos sintéticos, cobertura e estresse). A sabotagem é
 sorteada por span, então uma mudança num documento não mexe no sorteio dos
 outros. Como prova final, a submissão regerada pela campeã c12 sai **byte a
 byte igual** à anterior.
@@ -170,17 +170,24 @@ O pacote `laya_b/` é a cópia do carregador da Laya usado na inferência.
 
 Base, gabarito, textos e métrica são insumos de terceiros (JusBrasil/BRACIS) e
 ficam **só** no monorepo privado (`dados_bracis/`, com a origem de cada arquivo
-em `PROVENIENCIA.md`). Este repositório publica código, testes e medidas
-agregadas. Também não publica a submissão pronta (`entregas/`) enquanto a
-competição estiver aberta.
+em `PROVENIENCIA.md`). Este repositório publica código e testes. Também não
+publica a submissão pronta (`entregas/`) enquanto a competição estiver aberta.
 
-## Documentos
+## Estrutura do repositório
 
-- `HANDOFF_2026-09-23.md`: estado completo, com a seção 0 de 24/09, a tabela
-  conjunto × braço, a política de decisão, o que foi tentado e reprovado e onde
-  ainda evoluir.
-- `PLANO_1_1_ORGANICO.md`, `PESQUISA_FUSAO_PLATINUM.md` e `RESULTADO_*_2026-09-22.md`:
-  histórico da fase de 22/09 (dados v1). Os números deles foram superados.
+| caminho | o que é |
+| --- | --- |
+| `run.sh`, `solucao/executar.py` | ponto de entrada da avaliação (`.db` + pasta de `.txt` -> CSV) |
+| `Dockerfile`, `requirements.txt`, `baixar_pesos.py` | ambiente fixado e download dos pesos na revisão fixa |
+| `solucao/` | regras: extração (`extrair.py`, `layout.py`), índice da base (`indice_cabecalho.py`, `classes.py`), lei e súmula (`normativos.py`), decisão e confiança (`classificar.py`, `pipeline.py`); ferramentas de medição com a métrica oficial |
+| `neural/` | detector de 2 cabeças (`detector.py`), verificador Laya (`verificador.py`), arbitragem do híbrido (`bracos.py`); geração de dados de treino (`fabrica.py`, `gramatica.py`, `ruido*.py`), avaliação, estresse e portão |
+| `laya_b/` | carregador da Laya usado pelo verificador |
+| `tests/`, `testes/` | testes com frases sintéticas (`python -m pytest testes tests -q`) |
+| `fumaca/` | base e textos sintéticos para o teste de fumaça do container |
+| `.github/workflows/container.yml` | build do Docker do zero + execução sem rede a cada push |
+
+O histórico de pesquisa (handoffs, planos, pilotos e medições brutas) fica no
+monorepo privado; aqui está só o que é preciso para executar, treinar e avaliar.
 
 ## Repositórios
 
