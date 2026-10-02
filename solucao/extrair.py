@@ -419,6 +419,64 @@ def _e_distrator(texto: str, inicio: int) -> bool:
     return bool(_RX_DISTRATOR.search(antes))
 
 
+#: Letra de OCR encostada em dígito -> dígito (`202S`, `201O`, `201G`, `l.74l`).
+_OCR_DIGITO = {"O": "0", "o": "0", "I": "1", "l": "1", "S": "5", "G": "6", "Z": "2", "B": "8", "g": "9"}
+
+
+def _conta_como_processo(d: str, bruto: str = "") -> bool:
+    if len(d) < 3 or (len(d) == 4 and 1900 <= int(d) <= 2039):
+        return False
+    return not re.fullmatch(r"\d{5}-\d{3}", bruto)          # CEP (`AC 69900-000`)
+
+
+def tem_numero_de_processo(trecho: str) -> bool:
+    """O trecho traz um número que identifica autos (3+ dígitos que não sejam
+    só um ANO, nem CEP)? `Rcl de 2021, Rel. Min. X` não traz; `REsp 1741784/PR` traz.
+
+    O ANO sob OCR também não conta: `RR 202S`, `StM, 201G`, `2­023`, `2\\n 021`
+    (letra de OCR colada, hífen invisível, quebra no meio). Por construção a
+    leitura é MAIS restritiva que a crua: só diz sim quando a crua também diria."""
+    t = trecho or ""
+    crus = [(re.sub(r"\D", "", m.group()), m.group()) for m in re.finditer(r"\d+(?:[.\-/]\d+)*", t)]
+    if not any(_conta_como_processo(d, b) for d, b in crus):
+        return False
+    limpo = re.sub(r"(?<=\d)[\s\u00ad\u200b\u200c\u200d\ufeff]+(?=\d)", "", t)
+    limpo = re.sub(r"(?<=\d)[OoIlSGZBg]|[OoIlSGZBg](?=\d)", lambda m: _OCR_DIGITO[m.group()], limpo)
+    return any(_conta_como_processo(d, b)
+               for d, b in ((re.sub(r"\D", "", m.group()), m.group())
+                            for m in re.finditer(r"\d+(?:[.\-/]\d+)*", limpo)))
+
+
+_RX_TEMA_INICIO = re.compile(r"^\s*tem[aã]\b", re.IGNORECASE)
+
+
+def numerada_que_vence_generica(trecho: str) -> bool:
+    """Identificada que tira a genérica que a contém: tem número de processo e
+    não é Tema (Tema fica como na versão anterior: o padrão dele ainda corta
+    `Tema 1046` em `Tema 104`, e a genérica é o comportamento conhecido)."""
+    return tem_numero_de_processo(trecho) and not _RX_TEMA_INICIO.match(trecho or "")
+
+
+def _contem_estrito(g_ini: int, g_fim: int, n_ini: int, n_fim: int) -> bool:
+    return g_ini <= n_ini and n_fim <= g_fim and (g_ini, g_fim) != (n_ini, n_fim)
+
+
+def sem_generica_sobre_numerada(spans: list[Span]) -> list[Span]:
+    """Uma GENÉRICA não pode engolir uma citação NUMERADA.
+
+    `precedente do STJ (REsp 1741784/PR, Rel. Min. X)`: a âncora genérica vai
+    até o relator e contém o REsp inteiro. Pelo critério do mais longo, a
+    genérica vencia e a citação `real` sumia, virando uma `incompleta`. Uma
+    referência com número de processo É identificada (o gabarito anota as
+    genéricas só quando não há número), então a genérica que a contém sai."""
+    numeradas = [s for s in spans if s.familia == "identificada" and numerada_que_vence_generica(s.trecho)]
+    if not numeradas:
+        return spans
+    return [s for s in spans
+            if not (s.familia == "generica"
+                    and any(_contem_estrito(s.inicio, s.fim, n.inicio, n.fim) for n in numeradas))]
+
+
 def _mesclar(spans: list[Span]) -> list[Span]:
     """Resolve sobreposição preferindo o span MAIS LONGO.
 
@@ -427,6 +485,7 @@ def _mesclar(spans: list[Span]) -> list[Span]:
     mais longo vence porque costuma ser o que inclui classe e UF — e é o que o
     gabarito anota.
     """
+    spans = sem_generica_sobre_numerada(spans)
     ordenados = sorted(spans, key=lambda s: (-(s.fim - s.inicio), s.inicio))
     aceitos: list[Span] = []
     for s in ordenados:

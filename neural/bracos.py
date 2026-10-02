@@ -307,7 +307,24 @@ class Hibrido:
         todos = ([{"inicio": s.inicio, "fim": s.fim, "familia": fam_regra[s.familia], "origem": "regra"}
                   for s in regras]
                  + [{**x, "origem": "A"} for x in a] + [{**x, "origem": "B"} for x in b])
-        return arbitrar(texto, todos)
+        return arbitrar(texto, sem_genericas_sobre_numeradas(texto, todos))
+
+
+def sem_genericas_sobre_numeradas(texto: str, todos: list[dict]) -> list[dict]:
+    """A mesma política de `extrair.sem_generica_sobre_numerada`, para qualquer
+    membro: um span GENER que contém uma citação numerada da REGRA sai antes da
+    arbitragem (senão a contenção daria a vitória à genérica, e a `real`
+    viraria `incompleta`)."""
+    from extrair import _contem_estrito, numerada_que_vence_generica
+    numeradas = [c for c in todos if c["origem"] == "regra" and c["familia"] == "IDENT"
+                 and numerada_que_vence_generica(texto[c["inicio"]:c["fim"]])]
+    if not numeradas:
+        return todos
+    # Só a genérica ESTRITAMENTE maior sai: um GENER com a mesma borda da numerada
+    # é apoio ao mesmo span (sem ele a Laya passaria a poder vetar uma `real`).
+    return [c for c in todos
+            if not (c["familia"] == "GENER"
+                    and any(_contem_estrito(c["inicio"], c["fim"], n["inicio"], n["fim"]) for n in numeradas))]
 
 
 def _sobrepoe(x, y) -> bool:
