@@ -43,9 +43,10 @@ def _tem_ano(trecho: str) -> bool:
 
 
 #: Pesos vigentes (promovidos em 23/09/2026 pela rodada r12 de `neural.avaliar`).
-#: `BRACIS_ARTEFATOS` ou `<raiz>/artifacts` (no repositório standalone, `<repo>/artifacts`).
-_ARTEFATOS = (Path(os.environ["BRACIS_ARTEFATOS"]) if os.environ.get("BRACIS_ARTEFATOS")
-              else AQUI.parents[1] / "artifacts")
+#: Pasta dos pesos: regra única em `neural/pesos_local.py` (sem torch).
+from neural.pesos_local import pasta_artefatos  # noqa: E402
+
+_ARTEFATOS = pasta_artefatos()
 DETECTOR_VIGENTE = _ARTEFATOS / "bracis_detector_v3"
 LAYA_VIGENTE = _ARTEFATOS / "bracis_laya_v3"
 

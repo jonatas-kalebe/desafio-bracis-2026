@@ -30,7 +30,9 @@ sys.path.insert(0, str(AQUI.parent / "solucao"))
 
 #: Pasta dos pesos: `BRACIS_ARTEFATOS` ou `<raiz>/artifacts` (no repositório
 #: standalone, `<repo>/artifacts`, preenchida por `baixar_pesos.py`).
-ARTEFATOS = Path(os.environ["BRACIS_ARTEFATOS"]) if os.environ.get("BRACIS_ARTEFATOS") else RAIZ / "artifacts"
+from neural.pesos_local import pasta_artefatos  # noqa: E402
+
+ARTEFATOS = pasta_artefatos()
 BASE = ARTEFATOS / "v1_campeao"            # encoder DAPT (dentro do modelo.pt) + tokenizer
 SAIDA = ARTEFATOS / "bracis_detector_v2"
 #: GPU quando houver (a avaliação oficial tem); CPU só para teste de fumaça.

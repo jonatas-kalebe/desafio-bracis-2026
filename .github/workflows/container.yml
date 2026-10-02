@@ -26,7 +26,10 @@ jobs:
       - name: execução offline (--network none)
         run: |
           docker run --rm --network none -v /tmp/fumaca:/dados caca-alucinacoes \
-            /dados/base.db /dados/txt /dados/saida.csv
+            /dados/base.db /dados/txt /dados/saida.csv 2>&1 | tee /tmp/fumaca/log.txt
           cat /tmp/fumaca/saida.csv
+          # A fumaça passa até só com regras: exigir que o braço neural carregou.
+          grep -q "braço: híbrido" /tmp/fumaca/log.txt
+          ! grep -q "braço neural indisponível" /tmp/fumaca/log.txt
       - name: conferir a saída
         run: python3 fumaca/montar_fumaca.py --conferir /tmp/fumaca/saida.csv
